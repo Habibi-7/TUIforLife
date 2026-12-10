@@ -1,0 +1,221 @@
+# usman
+
+A one-screen daily dashboard for the life game: today's plan as a layered calendar, a compounding curve, a lever heat map, and habit streaks, in lavender and red, textured with dot-matrix dithering. Built with [tui](https://tui-sdk.dev/docs) and compiled to a native binary with scriptc.
+
+The same binary is a CLI, so agents (and you) can read and change the plan without touching code. See [AGENTS.md](AGENTS.md).
+
+## Install
+
+Needs Node.js 24+ and macOS or Linux.
+
+```sh
+git clone https://github.com/Habibi-7/TUIforLife ~/.local/share/usman-app && ~/.local/share/usman-app/install.sh
+usman init                   # private data folder and config.json; asks nothing, prints next steps
+usman                        # open the dashboard
+```
+
+The installer builds a native binary (or falls back to Node), links `usman` into `~/.local/bin`, and links the agent skill into `~/.claude/skills/usman` when `~/.claude` exists. Run `install.sh` again to update.
+
+Give it to an agent (Claude Code, Codex, Cursor and others): `npx skills@latest add Habibi-7/TUIforLife --skill=usman`. The skill installs the CLI on first use. See [AGENTS.md](AGENTS.md).
+
+## Set it up (all optional)
+
+usman works with nothing connected: you or your agent plan days with `usman plan add`. Each connection below is read-only and can be added or removed any time; `usman doctor` checks them.
+
+| Connection | Set it up | What it adds |
+| --- | --- | --- |
+| A calendar (Google, Outlook, iCloud, Fastmail…) | `pbpaste \| usman calendar add School --ics -` | Its events become blocks; the plan follows the calendar's times and titles |
+| HEY calendar | `usman calendar add School --hey 12345` (needs the `hey` CLI) | The same, read with `hey event week` |
+| Card links | `usman config set cardsUrl 'https://example.com/cards/{n}'` | Enter on a block with a card opens it |
+| Fizzy card panel | `usman config set fizzy.board BOARD_ID` (needs the `fizzy` CLI) | `f` shows the board's Today and In Progress cards |
+| ActivityWatch | Install and run [ActivityWatch](https://activitywatch.net) | The actual view (`a`) fills in what you did from your windows |
+| Private windows | `usman config set private.patterns '["^Diary"]'` | Matching window titles never show |
+
+**Google Calendar:** open Google Calendar's settings, pick the calendar under "Settings for my calendars", then **Integrate calendar → Secret address in iCal format**. Copy it and run `pbpaste | usman calendar add NAME --ics -` (the `-` reads it from the clipboard pipe, so it stays out of your shell history). Add each calendar you want as its own name: `School`, `Work`… Options: `--kind fixed|lever|habit|open|buffer` (the lane; default `fixed`), `--cards off` (don't read `(card N)` from titles), `--color '#5560cc'`. Google refreshes these links every few hours, so a just-made event can take a while to show.
+
+The secret address is a password to your calendar. usman stores it only in `config.json` (readable only by you), never prints it, and never sends it anywhere but to the calendar itself. See [SECURITY.md](SECURITY.md).
+
+## Run it
+
+```sh
+usman                        # the dashboard
+NOW=2026-12-09T13:30 usman   # fake the clock (your time zone's wall time); it keeps ticking from there
+```
+
+To try the sample day: `USMAN_DATA=$(mktemp -d) sh -c 'cp examples/data/* "$USMAN_DATA" && NOW=2026-12-09T13:30 node app.ts'`.
+
+Working on the code:
+
+```sh
+npm run build                # npx scriptc build app.ts -o usman
+npm test                     # headless dashboard tests and CLI tests
+npm run privacy              # fails if a tracked file could expose someone's data
+npm run snap                 # plain-text screens at 140x45, 120x40, 100x30 in test/snapshots/
+npm run art                  # rebuild assets/*.ppm from assets/src/ (macOS sips)
+```
+
+The binary needs `icudt78l.dat` (time zone and date data) in the same folder. Data lives in one private folder that every copy of usman shares: `~/.local/share/usman`, or `$XDG_DATA_HOME/usman`, or `$USMAN_DATA` if set. `usman where` prints it. Your data never lives in the repo.
+
+## The CLI
+
+```sh
+usman help                   # every command
+usman now                    # what's on now and next, and p
+usman day tomorrow           # a day's blocks
+usman plan copy today tomorrow
+usman plan add tomorrow --start 09:00 --end 10:30 --title "Deep work" --kind lever --lever Build
+usman did 11:00-11:30 "Library shift" 11:30-12:00 Lunch   # what actually happened
+usman actual                 # the plan against what happened (ActivityWatch fills the gaps)
+usman aw                     # ActivityWatch's guesses, and unnamed windows
+usman rule add "Usman project" --app Rex --title usman
+usman close today --item "Weekly report=Done" --item "Reading=Partly"
+usman habit log Writing Done
+usman score
+```
+
+Add `--json` for one JSON object on stdout. Exit codes: 0 ok, 1 runtime error, 2 bad usage, 3 the data broke a rule (nothing written). Every write is validated and atomic, and the dashboard re-reads changed files within a second. `usman schema --json` describes everything for agents.
+
+## Keys
+
+| Key | Does |
+| --- | --- |
+| ← / → or h / l | Previous / next day |
+| t | Today |
+| ↑ / ↓ or k / j | Select a block, in time order across lanes (the focused block gets a lighter shade and a bright bar on a dark terminal, a dark shade on a light one) |
+| d | Mark the selected block done (green ✓, saved like `usman did`); `d` again takes it back |
+| s | Mark the day's signal done, or open again |
+| v | Layered calendar or flat list |
+| a | What actually happened, over the faded plan (and back) |
+| g | Compounding curve: 1 year, 1 year on a log scale, first 30 days |
+| Enter | Open the selected block's card in the browser (needs `cardsUrl`) |
+| r | Re-read the files and refresh the calendars, cards and ActivityWatch now (it also does every 5 minutes; files are re-read every second) |
+| f | Show or hide the card panel (needs a Fizzy board) |
+| q or Ctrl+C | Quit |
+
+## The screen
+
+- **Header:** date, mode (GRIND red, PLAY lavender), clock, today's lever score (`—` until the evening close), and the day as a dotted bar from the first block to the last, with a red mark at now. Under it, Now and Next, and, when the plan has one, the day's Signal (its limiting factor) with its status: `· open`, green `✓ done` once marked (s, or an agent), red `✗ missed` once the day is over unmarked. The lanes start a row lower. The signal's next action stays in the data for agents but isn't drawn, so the only Next on screen is the next block.
+- **Layered calendar:** a time axis with one lane per layer. FIXED (`fixed`), LEVERS (`lever`), HABITS (`habit`), LIFE (`open`, `buffer`), and ACTUAL when any row has `actual`. Empty lanes hide. The scale is the finest of 10, 15, 20 or 30 minutes a row that fits; past that it scrolls. A block's first row is `HH:MM Title`; its body is a field of braille dots in its calendar's color, dense on the left and thinning out (red for the current block). Two blocks that would share a row in a lane: the earlier one's tail is trimmed, or the later one is pushed down a row, keeping its real start time. The red now line crosses every lane but never covers text.
+- **Side panel**, top to bottom: the hands of God and Adam from Michelangelo's *Creation of Adam*, Atkinson-dithered in braille dots; COMPOUNDING; LEVERS (8 weeks); HABITS, a heat strip per habit with its current and best streak; then the day's REMINDER at the bottom right (in the footer when the panel isn't showing). Below 120 columns the chart and lever grid sit side by side under the plan. Below 80 columns the app asks for a wider window.
+- **List view (v):** one row per block. Past blocks are green ✓ when what happened matches them for at least half their length (your `usman did` or `d` entries, else ActivityWatch's guesses), red ✗ when not; a block marked done early shows ✓ too. Off-computer blocks stay red until someone records them. In the lanes, a done block's title starts with a green ✓.
+- **Actual view (a):** the plan stays as it is, a little lighter and with its current block not red; what actually happened lies over it in solid red bars, each in the lane of the block it overlaps most, with how long it lasted. ✓ means it matched the plan, → that it replaced it, + that nothing was planned. ActivityWatch guesses are blue with a dashed edge, so they never pass for what you or an agent wrote (red): usman reads its local server (read-only) on each refresh, turns windows into stretches of 5 minutes or more, names them by `rules.json`, else by what they were: the site for a browser (from the tab's URL if the ActivityWatch web extension is installed, else the tab title), the session or folder for a terminal, else the app; and a stretch whose windows mention the planned block it overlaps takes that block's name, skips locked and AFK time, and shows windows matching `private.patterns` only by their private label.
+- **Footer:** the selected block in full; the reminder (below 120 columns) beside any notice (a refresh, a failed fetch, a plan file that broke a rule); key help. On narrow windows the hints for g, a and v hide first; the keys still work.
+
+Dithering is dot-matrix: braille characters give 2x4 dots a cell with dark gaps between them. `src/pixels.ts` has the 8x8 Bayer thresholds, the dot canvas, dithered dot fields, and Atkinson dither for pictures.
+
+## The compounding curve
+
+Every closed day moves a position `p`, starting at 1.0 on the day you start (`usman init` sets it; `usman config set start DATE` changes it):
+
+- `lever` = that day's score in `streaks.json`. `habits` = the average result of habits logged that day (Done 1, Partly 0.5, No 0).
+- Day score `s = 0.7 × lever + 0.3 × habits`, or `s = lever` when no habit was logged. No lever entry (a missed close) is `s = 0`.
+- `p = p × (1 + 0.01 × (2s − 1))`: a full day is +1%, a half day is flat, a missed day is −1%. Today counts only once it has an entry.
+
+The chart draws `p` in red against "every day full", `1.01^t`: 37.8× after a year, while the real curve hugs 1.00 for weeks. That's the point (after Peter Kaufman on compounding): dogged, incremental, constant progress over a very long time frame. The log view turns steady 1% into a straight line, with `0.99^t` below it. Under the chart: `p`, its change since the start, and a one-line read of the last 7 days.
+
+## Where the data comes from
+
+| Source | Read with | Used for |
+| --- | --- | --- |
+| `plan-YYYY-MM-DD.json` | none | The timeline, when the file exists, kept in step with your calendars (below) |
+| Calendars (`usman calendars`) | `curl` on each iCal link; `hey event week <date> --json` for HEY | The timeline when there is no plan file. Times are shown in your time zone (`config.timeZone`) |
+| Card board (optional) | `fizzy card list --board <id> --all --quiet` | The card panel |
+| ActivityWatch (optional) | its local server | The actual view's guesses |
+| `streaks.json` | none | Lever heat map and habit streaks |
+
+Every fetch runs in the background with a timeout. If one fails, the footer says so and the app keeps going with the last good data in `cache.json`, and the plan isn't touched until every calendar answers again.
+
+On a day without a plan file, calendar events become read-only rows in their calendar's lane (`--kind`, default `fixed`). A title with "(card N)" links card N and makes the block a `lever`, unless that calendar has `--cards off`.
+
+## Plan file: `plan-YYYY-MM-DD.json`
+
+```json
+{
+  "date": "2026-12-10",
+  "mode": "Grind",
+  "rows": [
+    { "start": "08:00", "end": "09:30", "title": "Tennis", "kind": "fixed" },
+    { "start": "11:00", "end": "12:00", "title": "Weekly report", "kind": "lever", "lever": "Build", "card": 33 },
+    { "start": "16:00", "end": "16:40", "title": "Run solo", "kind": "habit", "card": 53, "actual": "Ran 4.8 km" }
+  ]
+}
+```
+
+- `mode`: `Grind` (red) or `Play` (lavender).
+- `reminder` (optional): a line shown above the key help.
+- `signal`, `next` (optional): today's limiting factor and the one next action that removes it. The signal shows under Now/Next with its status; `next` is for agents. Set them with `usman plan set DATE --signal TEXT --next TEXT` (`''` clears).
+- `signalDone` (optional): `true` once the signal was dealt with. Set it with `usman plan set DATE --signal-status done` (or `open`), or `s` on the dashboard. A new signal text and `plan copy` start it open. It doesn't count toward p.
+- `start`, `end`: always 24-hour, zero-padded `HH:MM`. Rows are sorted by start time, so their order in the file doesn't matter.
+- `kind`: `fixed`, `lever` (lavender, bold), `habit`, `open` or `buffer`. It picks the lane.
+- `cal` (optional): the calendar's name (any short text; sync sets it). It colors the block's dithered body.
+- `lever` (optional): the lever's name, shown beside the title.
+- `card` (optional): a card or task number. Enter opens `cardsUrl` with the number in place of `{n}`.
+- `actual` (optional): what really happened, shown in the ACTUAL lane at the block's start.
+- `event` (optional): the calendar event the block mirrors (`hey:123`, `ics:School:…`). Set by the sync; don't write it by hand. Older files with a bare number read as `hey:<number>`.
+
+Your calendar is the source of truth for times and titles. Each fetch (on start, on r, every 5 minutes, or `usman sync`) rewrites the day's plan file to match it: blocks follow their event by its id (`event`), so a moved or renamed event moves or renames its block and keeps its lever, kind, card and actual; new events join; deleted ones go. Blocks with no `event` exist only in the plan and stay until you remove them, and so do blocks from a calendar you disconnected.
+
+### Adding tomorrow's plan
+
+```sh
+usman plan copy today tomorrow
+usman plan edit tomorrow 08:00 --title "Tennis" --end 09:30
+usman plan add tomorrow --start 16:00 --end 16:40 --title "Run solo" --kind habit --card 53
+```
+
+Press → in the dashboard to see it. A plan file that breaks a rule is ignored (the footer says why) and the dashboard falls back to the calendar for that day; `usman check` finds it.
+
+## Streaks file: `streaks.json`
+
+```json
+{
+  "levers": {
+    "days": [
+      { "date": "2026-12-08", "score": 0.67, "items": [
+        { "name": "Weekly report", "result": "Partly" },
+        { "name": "Usman first step", "result": "Done" }
+      ] }
+    ]
+  },
+  "habits": [
+    { "name": "Writing", "card": 50, "days": [
+      { "date": "2026-12-07", "result": "Done" },
+      { "date": "2026-12-08", "result": "Done" }
+    ] }
+  ]
+}
+```
+
+- `result` is `Done` (1), `Partly` (0.5) or `No` (0). A lever day's `score` is 0 to 1; the heat map colors it by that score.
+- A habit's current streak counts Done days back from today. If today isn't logged yet, it counts from yesterday. A Partly or missing day ends a streak.
+- The sparkline beside each habit shows the last 14 days.
+
+## The change log
+
+Every save of a plan, of what happened, of streaks or of rules appends one event to `<usman where>/log/YYYY-MM.jsonl`: the real time (and the same in local time), who made it (`you` for the dashboard's keys and `--by you`, `agent` by default from the CLI, `sync` for the calendar), why (`--why`, when given), and the raw state of each changed block, field or record before and after. A save that changes nothing logs nothing. The first saved version of each day's plan is kept in `log/first/plan-YYYY-MM-DD.json`, so replaying the events rebuilds every version the day went through. Blocks carry a permanent `id` (`b_...`) from their first save, so a move or rename is the same block, not a removal and an addition. A run with `NOW` set marks its events `simulated`. Logging never blocks a save.
+
+`usman log [DATE]` shows a day's changes; `--all` shows everything, streaks and rules included; `--json` gives the raw events.
+
+The log stores facts, not conclusions: what counts as "moved late" or "slipped" is decided when it's read, so new questions can be asked of old days.
+
+## How the code is laid out
+
+- `app.ts`: entry point. With arguments it runs the CLI; without, the dashboard, redrawn every second.
+- `src/store.ts`: the data files: paths, validation, atomic writes, finding blocks. The only code that writes plans and streaks, and every write logs its change.
+- `src/log.ts`: the change log: events, diffs, permanent block ids, the first version of each day.
+- `src/cli.ts`: the commands, their JSON output and exit codes.
+- `src/view.ts`: the dashboard. Its state is explicit: each fetch is `idle → loading → ok | failed`, the selection follows now until you move it, and the files are re-read when their modification times change.
+- `src/config.ts`: `config.json`: time zone, start date, calendars, cards, private windows.
+- `src/ics.ts`: a small iCalendar reader (repeating events, time zones, moved and cancelled occurrences).
+- `src/model.ts`: time zone conversion, calendar events to blocks, streak math.
+- `src/lanes.ts`: the layered calendar's geometry: lanes, scale, block rows.
+- `src/compound.ts`: the compounding math and the curve's note.
+- `src/pixels.ts`: dot-matrix drawing and picture dithering.
+- `src/sources.ts`: the read-only fetches (iCal links, HEY, Fizzy), `open`, and `cache.json`.
+- `assets/hands.ppm`: the art, made from `assets/src/hands-of-god-and-adam.png` by `npm run art`.
+- `examples/data/`: a made-up person's sample day and streaks, used by the tests.
+- `scripts/snap.ts`, `scripts/make-art.ts`: snapshots and art.
+- `test/`: dashboard tests (`usman.test.ts`), CLI and store tests (`cli.test.ts`), setup and connections (`config.test.ts`), the iCal reader (`ics.test.ts`); `setup.ts` is the made-up person's config.
+- `scripts/privacy-check.ts`: run in CI with gitleaks; keeps personal data out of the repo.
+
+MIT licensed. See [LICENSE](LICENSE).

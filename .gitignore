@@ -1,0 +1,14 @@
+node_modules/
+# Nobody's plans, streaks, config or cached calendars belong in the repo.
+/data
+/data.moved
+# Build output: the native binary, its ICU data, scriptc's LLVM IR.
+/usman
+icudt*.dat
+*.ll
+*.tmp
+.DS_Store
+config.json
+cache.json
+.env
+.env.*

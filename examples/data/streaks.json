@@ -1,0 +1,64 @@
+{
+  "levers": {
+    "days": [
+      {
+        "date": "2026-12-08",
+        "score": 0.67,
+        "items": [
+          {
+            "name": "Report update",
+            "result": "Partly"
+          },
+          {
+            "name": "Usman first step",
+            "result": "Done"
+          },
+          {
+            "name": "Reading",
+            "result": "Partly"
+          }
+        ]
+      }
+    ]
+  },
+  "habits": [
+    {
+      "name": "Writing",
+      "card": 50,
+      "days": [
+        {
+          "date": "2026-12-07",
+          "result": "Done"
+        },
+        {
+          "date": "2026-12-08",
+          "result": "Done"
+        }
+      ]
+    },
+    {
+      "name": "Speaking to the camera",
+      "card": 54,
+      "days": [
+        {
+          "date": "2026-12-07",
+          "result": "Done"
+        },
+        {
+          "date": "2026-12-08",
+          "result": "Done"
+        }
+      ]
+    },
+    {
+      "name": "Reading",
+      "card": 49,
+      "days": [
+        {
+          "date": "2026-12-08",
+          "result": "Partly"
+        }
+      ]
+    }
+  ]
+}

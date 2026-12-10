@@ -1,0 +1,76 @@
+// The compounding curve: every closed day moves a position p by up to 1%.
+// A full day is +1%, a half day is flat, a missed day is -1%. Small, dogged, constant progress
+// over a long time frame is the whole game; the chart puts this week next to what a year of it does.
+import { addDays, scoreOf, type Streaks } from "./model.ts"
+
+let configured: string | undefined
+/** The first day of the game, from the config (usman init sets it to the day you start). */
+export function setGameStart(ymd: string | undefined) {
+  configured = ymd
+}
+/**
+ * The day p starts from: the configured start, else the first day anything was logged, else today.
+ * Days before it never count as missed.
+ */
+export function gameStart(streaks: Streaks, today: string): string {
+  if (configured) return configured
+  let first = today
+  for (const d of streaks.levers.days) if (d.date < first) first = d.date
+  for (const h of streaks.habits) for (const d of h.days) if (d.date < first) first = d.date
+  return first
+}
+
+export interface Point {
+  date: string
+  /** Days since the start, 1 on the first day. */
+  t: number
+  /** The day's score, 0..1. */
+  s: number
+  p: number
+  missed: boolean
+}
+
+/** A day's score: 0.7 lever + 0.3 habits when any habit was logged, else the lever score. No lever entry is 0. */
+export function dayScore(streaks: Streaks, date: string): { s: number; missed: boolean } {
+  const lever = streaks.levers.days.find((d) => d.date === date)
+  if (!lever) return { s: 0, missed: true }
+  const results: number[] = []
+  for (const h of streaks.habits) {
+    const e = h.days.find((d) => d.date === date)
+    if (e) results.push(scoreOf(e.result))
+  }
+  const s = results.length ? 0.7 * lever.score + 0.3 * (results.reduce((a, v) => a + v, 0) / results.length) : lever.score
+  return { s, missed: false }
+}
+
+/** p for each day from the start to yesterday, plus today if today has a lever entry. */
+export function compound(streaks: Streaks, today: string): Point[] {
+  const pts: Point[] = []
+  let p = 1
+  let t = 1
+  for (let d = gameStart(streaks, today); d <= today; d = addDays(d, 1), t++) {
+    if (d === today && !streaks.levers.days.some((x) => x.date === today)) break
+    const { s, missed } = dayScore(streaks, d)
+    p = p * (1 + 0.01 * (2 * s - 1))
+    pts.push({ date: d, t, s, p, missed })
+  }
+  return pts
+}
+
+/** The "every day full" reference: 1.01^t. */
+export const ideal = (t: number) => 1.01 ** t
+
+/** One line on where the curve is heading, from the last 7 points. */
+export function curveNote(pts: Point[]): string {
+  if (!pts.length) return "Starts with tonight's close."
+  const last = pts.slice(-7)
+  const before = pts.length > last.length ? pts[pts.length - last.length - 1].p : 1
+  const change = last[last.length - 1].p / before - 1
+  if (change > 0.005) return "Small days are stacking."
+  if (change < -0.005) {
+    const missed = last.filter((x) => x.missed).length
+    const pct = Math.abs(change * 100).toFixed(1)
+    return missed ? `Down ${pct}% this week. ${missed} missed close${missed === 1 ? "" : "s"} did it.` : `Down ${pct}% this week. Levers slipped.`
+  }
+  return `Flat for ${last.length} day${last.length === 1 ? "" : "s"}. Levers are happening at half strength.`
+}

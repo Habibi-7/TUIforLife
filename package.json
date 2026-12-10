@@ -1,0 +1,26 @@
+{
+  "name": "usman",
+  "version": "0.1.0",
+  "description": "A one-screen daily plan dashboard for the terminal, with a CLI for agents.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node app.ts",
+    "test": "node --test test/*.test.ts",
+    "snap": "node scripts/snap.ts",
+    "art": "node scripts/make-art.ts",
+    "build": "scriptc build app.ts -o usman",
+    "start": "./usman",
+    "privacy": "node scripts/privacy-check.ts"
+  },
+  "dependencies": {
+    "tui": "0.4.1"
+  },
+  "devDependencies": {
+    "scriptc": "0.5.2"
+  }
+}

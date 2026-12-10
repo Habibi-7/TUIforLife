@@ -1,0 +1,141 @@
+{
+  "date": "2026-12-09",
+  "mode": "Grind",
+  "reminder": "Crunches + push-ups in breaks (card 48)",
+  "rows": [
+    {
+      "start": "08:00",
+      "end": "10:00",
+      "title": "Tennis with Alex",
+      "kind": "fixed",
+      "cal": "Personal"
+    },
+    {
+      "start": "10:00",
+      "end": "10:50",
+      "title": "Biology Lecture",
+      "kind": "fixed",
+      "cal": "School"
+    },
+    {
+      "start": "11:00",
+      "end": "12:00",
+      "title": "Library Job: weekly report",
+      "kind": "lever",
+      "cal": "Work",
+      "lever": "Build",
+      "card": 33
+    },
+    {
+      "start": "12:05",
+      "end": "12:40",
+      "title": "Lunch",
+      "kind": "open",
+      "cal": "Personal"
+    },
+    {
+      "start": "12:45",
+      "end": "13:20",
+      "title": "Usman project",
+      "kind": "lever",
+      "cal": "Self-Study",
+      "lever": "Build",
+      "card": 13
+    },
+    {
+      "start": "13:20",
+      "end": "14:20",
+      "title": "Calculus exam prep",
+      "kind": "lever",
+      "cal": "School",
+      "lever": "Learn"
+    },
+    {
+      "start": "14:30",
+      "end": "15:50",
+      "title": "Statistics & Data Analysis",
+      "kind": "fixed",
+      "cal": "School"
+    },
+    {
+      "start": "17:20",
+      "end": "17:50",
+      "title": "Dinner",
+      "kind": "open",
+      "cal": "Personal"
+    },
+    {
+      "start": "18:00",
+      "end": "18:30",
+      "title": "Piano",
+      "kind": "habit",
+      "cal": "Personal",
+      "card": 52
+    },
+    {
+      "start": "18:40",
+      "end": "19:00",
+      "title": "Passport",
+      "kind": "open",
+      "cal": "Personal",
+      "card": 37
+    },
+    {
+      "start": "19:05",
+      "end": "19:30",
+      "title": "Math",
+      "kind": "lever",
+      "cal": "Self-Study",
+      "lever": "Learn",
+      "card": 51
+    },
+    {
+      "start": "19:40",
+      "end": "21:00",
+      "title": "Volleyball",
+      "kind": "fixed",
+      "cal": "Personal"
+    },
+    {
+      "start": "21:10",
+      "end": "21:50",
+      "title": "Library Job",
+      "kind": "lever",
+      "cal": "Work",
+      "lever": "Build",
+      "card": 33
+    },
+    {
+      "start": "22:00",
+      "end": "22:10",
+      "title": "Evening close",
+      "kind": "fixed",
+      "cal": "Personal"
+    },
+    {
+      "start": "22:20",
+      "end": "22:40",
+      "title": "Writing",
+      "kind": "habit",
+      "cal": "Personal",
+      "card": 50
+    },
+    {
+      "start": "22:50",
+      "end": "23:05",
+      "title": "Speak to camera",
+      "kind": "habit",
+      "cal": "Personal",
+      "card": 54
+    },
+    {
+      "start": "23:10",
+      "end": "23:30",
+      "title": "Reading",
+      "kind": "lever",
+      "cal": "Self-Study",
+      "lever": "Read",
+      "card": 49
+    }
+  ]
+}
