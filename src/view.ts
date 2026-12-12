@@ -362,7 +362,7 @@ export function createUsman(deps: Deps) {
     x = text(frame, x + 3, r.y, clock, S.primary)
     if (p.source !== "plan") text(frame, x + 3, r.y, p.source === "calendar" ? "calendar only, read-only" : sources.length ? "no plan, no events" : "no plan yet", S.faint)
     // Right side: levers score, then the day bar.
-    const d = dayProgress(p.rows, st.day, now)
+    const d = dayProgress(st.day, now)
     const pct = d ? `${String(Math.round(d.frac * 100)).padStart(3)}%` : ""
     const barW = Math.max(8, Math.min(24, Math.floor(r.columns / 6)))
     const right = r.x + r.columns - 1
@@ -525,7 +525,8 @@ export function createUsman(deps: Deps) {
     let top = 0
     if (g.height > gridRows) {
       const selBlock = g.placed.find((b) => b.i === sel && !b.actual)
-      const focus = selBlock ? selBlock.y0 : 0
+      // Nothing selected (now falls between blocks): keep now in view, else the first block.
+      const focus = selBlock ? selBlock.y0 : st.day === now.ymd ? rowAt(g, now.min) : (g.placed[0]?.y0 ?? 0)
       top = Math.max(0, Math.min(focus - Math.floor(gridRows / 3), g.height - gridRows))
     }
     const gy = r.y + 1

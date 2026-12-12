@@ -119,7 +119,7 @@ function dayView(io: Io, ymd: string) {
   const rows: Row[] = file ? file.rows : eventRows(loadCache(io.dataDir).calendar.events, ymd)
   const source = file ? "plan" : rows.length ? "calendar-cache" : "none"
   const pos = ymd === now.ymd ? nowPosition(rows, now.min) : { current: -1, gapBefore: -1 }
-  const prog = dayProgress(rows, ymd, now)
+  const prog = dayProgress(ymd, now)
   return {
     date: ymd,
     label: longDate(ymd),

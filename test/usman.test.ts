@@ -94,12 +94,20 @@ test("lanes: Calculus in LEVERS and Biology Lecture in FIXED, each on its start 
   assert.ok(app.screen()[cs.y].startsWith(" 13:00"))
 })
 
+test("the lanes start scrolled to now when no block is current", () => {
+  // 16:30 falls in the gap after Statistics (ends 15:50) and before Dinner (17:20).
+  const usman = createUsman({ dataDir: dataDir(), clock: makeClock("2026-12-09T16:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
+  assert.ok(app.find("17:20 Dinner"), "the evening is in view")
+  assert.ok(!app.find("00:00"), "midnight has scrolled off the top")
+})
+
 test("rows are sorted and laid out in time order", () => {
   const sorted = sortRows([...PLAN_ROWS].reverse())
   for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i].start >= sorted[i - 1].start)
   const g = layDay(sorted, 37)
   assert.equal(g.scale, 30)
-  assert.equal(g.from, 8 * 60)
+  assert.equal(g.from, 0, "the day starts at midnight, not at the first block")
   assert.equal(g.to, 24 * 60)
   assert.deepEqual(g.lanes, ["FIXED", "LEVERS", "HABITS", "LIFE"])
 })
@@ -182,8 +190,8 @@ test("header: mode, clock and day progress", () => {
   assert.ok(grind)
   assert.equal(app.cell(grind.x, grind.y).fg, "#ff4d5e")
   assert.ok(app.find("13:30:00"))
-  // (13:30 - 08:00) / (23:30 - 08:00) = 35.5%.
-  assert.ok(app.find(" 35%"))
+  // Midnight to midnight: 13:30 is 56% of the day, whatever is planned.
+  assert.ok(app.find(" 56%"))
 })
 
 test("reminder sits under the habits at the bottom right; narrow screens keep it in the footer", () => {

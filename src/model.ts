@@ -288,19 +288,13 @@ export function leverScore(s: Streaks, ymd: string): number | null {
 }
 
 /**
- * How far through the planned day `now` is, 0..1, from the first block's start to the last block's end.
+ * How far through the day `now` is, 0..1, midnight to midnight.
  * Days before today are 1, days after are 0.
  */
-export function dayProgress(rows: Row[], day: string, now: Wall): { from: string; to: string; frac: number } | null {
-  if (!rows.length) return null
-  const from = Math.min(...rows.map((r) => toMin(r.start)))
-  const to = Math.max(...rows.map((r) => toMin(r.end)))
-  let frac: number
-  if (day < now.ymd) frac = 1
-  else if (day > now.ymd) frac = 0
-  else if (to <= from) frac = now.min >= to ? 1 : 0
-  else frac = Math.max(0, Math.min(1, (now.min - from) / (to - from)))
-  return { from: hm(from), to: hm(to), frac }
+export function dayProgress(day: string, now: Wall): { from: string; to: string; frac: number } {
+  // The whole day, midnight to midnight, whatever is planned.
+  const frac = day < now.ymd ? 1 : day > now.ymd ? 0 : Math.max(0, Math.min(1, (now.min * 60 + now.sec) / 86400))
+  return { from: "00:00", to: "24:00", frac }
 }
 
 /** Which row is current at `min`, and where the "now" line goes when `min` falls in a gap. */

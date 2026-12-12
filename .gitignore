@@ -12,3 +12,6 @@ config.json
 cache.json
 .env
 .env.*
+
+# Ideas I may get to later (local only, never committed)
+IDEAS.md

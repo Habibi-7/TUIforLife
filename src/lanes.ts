@@ -38,16 +38,17 @@ export const rowAt = (g: { from: number; scale: number }, min: number) => Math.f
 
 /**
  * Lays a day's rows out in lanes. `rows` must be sorted. The scale is the finest of SCALES that
- * fits the day in `avail` rows, else the coarsest. Two blocks that would share a row in one lane
+ * fits the whole day (midnight to midnight) in `avail` rows, else the coarsest. Two blocks that would share a row in one lane
  * are pushed down one row at a time, so no block is ever hidden.
  */
 export function layDay(rows: Row[], avail: number): DayGrid {
   const used = new Set<LaneId>(rows.map(laneOf))
   if (rows.some((r) => r.actual)) used.add("ACTUAL")
   const lanes = ORDER.filter((l) => used.has(l))
-  if (!rows.length) return { lanes, from: 8 * 60, to: 18 * 60, scale: 30, height: 20, placed: [] }
-  const from = Math.floor(Math.min(...rows.map((r) => toMin(r.start))) / 60) * 60
-  const to = Math.ceil(Math.max(...rows.map((r) => toMin(r.end))) / 60) * 60
+  // The whole day, midnight to midnight: it scrolls when it doesn't fit.
+  const from = 0
+  const to = 24 * 60
+  if (!rows.length) return { lanes, from, to, scale: 30, height: Math.ceil((to - from) / 30), placed: [] }
   const scale = SCALES.find((s) => Math.ceil((to - from) / s) <= avail) ?? SCALES[SCALES.length - 1]
   const g = { from, scale }
   const next: number[] = lanes.map(() => 0)
