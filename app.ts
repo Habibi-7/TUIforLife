@@ -76,7 +76,8 @@ const usman = createUsman({
   open: openUrl,
   writeCache: true,
 })
-const app = runApp({ view: usman.view, keys: usman.keys })
+// The wheel scrolls the lanes (clicks and the wheel only; Shift- or Option-drag still selects text).
+const app = runApp({ view: usman.view, keys: usman.keys, mouse: { motion: false } })
 // Redraw every second: the clock ticks, and files an agent changed are re-read.
 // Every 5 minutes it also fetches the calendars and cards again, and a fetch brings the day's plan up to date.
 const tick = setInterval(() => {

@@ -102,6 +102,20 @@ test("the lanes start scrolled to now when no block is current", () => {
   assert.ok(!app.find("00:00"), "midnight has scrolled off the top")
 })
 
+test("the lanes open on 07:00-23:00; the wheel and PgUp/PgDn scroll the rest of the day", () => {
+  const usman = createUsman({ dataDir: dataDir(), clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys, mouse: { motion: false } })
+  const axis = (hh: string) => app.screen().some((l) => l.startsWith(` ${hh}:00`) || l.includes(`── ${hh}:00`))
+  assert.ok(axis("07") && axis("23"), "07:00 to 23:00 in view")
+  assert.ok(!axis("03"), "the small hours wait for a scroll")
+  for (let i = 0; i < 5; i++) app.wheel(20, 20, "up")
+  assert.ok(axis("00"), "the wheel scrolls up to midnight")
+  app.press("down")
+  assert.ok(!axis("03"), "moving the selection goes back to the usual view")
+  app.press("pageup")
+  assert.ok(axis("01"), "PgUp scrolls a page up")
+})
+
 test("rows are sorted and laid out in time order", () => {
   const sorted = sortRows([...PLAN_ROWS].reverse())
   for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i].start >= sorted[i - 1].start)

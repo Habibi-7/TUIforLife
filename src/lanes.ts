@@ -7,6 +7,9 @@ const LANE_OF: Record<Kind, LaneId> = { fixed: "FIXED", lever: "LEVERS", habit: 
 const ORDER: LaneId[] = ["FIXED", "LEVERS", "HABITS", "LIFE", "ACTUAL"]
 /** Minutes per screen row, finest first. */
 export const SCALES = [10, 15, 20, 30]
+/** The part of the day the lanes open on and size their scale to; the rest is a scroll away. */
+export const VIEW_FROM = 7 * 60
+export const VIEW_TO = 23 * 60
 
 export interface Placed {
   /** Index into the plan's sorted rows. */
@@ -38,7 +41,7 @@ export const rowAt = (g: { from: number; scale: number }, min: number) => Math.f
 
 /**
  * Lays a day's rows out in lanes. `rows` must be sorted. The scale is the finest of SCALES that
- * fits the whole day (midnight to midnight) in `avail` rows, else the coarsest. Two blocks that would share a row in one lane
+ * fits 07:00-23:00 in `avail` rows; the grid itself always runs midnight to midnight, else the coarsest. Two blocks that would share a row in one lane
  * are pushed down one row at a time, so no block is ever hidden.
  */
 export function layDay(rows: Row[], avail: number): DayGrid {
@@ -49,7 +52,7 @@ export function layDay(rows: Row[], avail: number): DayGrid {
   const from = 0
   const to = 24 * 60
   if (!rows.length) return { lanes, from, to, scale: 30, height: Math.ceil((to - from) / 30), placed: [] }
-  const scale = SCALES.find((s) => Math.ceil((to - from) / s) <= avail) ?? SCALES[SCALES.length - 1]
+  const scale = SCALES.find((s) => Math.ceil((VIEW_TO - VIEW_FROM) / s) <= avail) ?? SCALES[SCALES.length - 1]
   const g = { from, scale }
   const next: number[] = lanes.map(() => 0)
   const placed: Placed[] = []

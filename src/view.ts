@@ -6,7 +6,7 @@ import { type Color, drawSparkline, type Frame, type Key, type Rect, split, type
 import { join } from "node:path"
 import { compound, curveNote, gameStart, ideal } from "./compound.ts"
 import { type ArtStyle, bayer, brailleArt, dot as putDot, dotField, drawDots, loadPpm, makeDots, type Picture } from "./pixels.ts"
-import { type DayGrid, layDay, type Placed, rowAt } from "./lanes.ts"
+import { type DayGrid, layDay, type Placed, rowAt, VIEW_FROM } from "./lanes.ts"
 import {
   addDays,
   type Cal,
@@ -219,6 +219,10 @@ export function createUsman(deps: Deps) {
     awVersion: 0,
     /** When HEY and Fizzy were last asked, by r, a day change, or the timer. */
     lastPoll: 0,
+    /** The lanes scrolled by hand (wheel, PgUp/PgDn): the minute at the top. Null: automatic. */
+    scrollMin: null as number | null,
+    /** The lanes' last geometry, so the wheel scrolls by what's on screen. */
+    lanesView: null as null | { scale: number; rows: number; height: number; top: number; y: number; bottom: number },
     redraw: () => {},
     quit: () => {},
   }
@@ -522,13 +526,18 @@ export function createUsman(deps: Deps) {
     const lx = (k: number) => xs[k]
     const lw = (k: number) => widths[k]
     // Scroll so the selected block, or failing that now, stays in view.
-    let top = 0
-    if (g.height > gridRows) {
+    // Opens on 07:00; scrolls further only to keep the selected block (or now) in view.
+    // A hand scroll (wheel, PgUp/PgDn) wins until the selection or the day changes.
+    const maxTop = Math.max(0, g.height - gridRows)
+    let top = Math.min(rowAt(g, VIEW_FROM), maxTop)
+    if (st.scrollMin !== null) top = Math.max(0, Math.min(rowAt(g, st.scrollMin), maxTop))
+    else {
       const selBlock = g.placed.find((b) => b.i === sel && !b.actual)
-      // Nothing selected (now falls between blocks): keep now in view, else the first block.
-      const focus = selBlock ? selBlock.y0 : st.day === now.ymd ? rowAt(g, now.min) : (g.placed[0]?.y0 ?? 0)
-      top = Math.max(0, Math.min(focus - Math.floor(gridRows / 3), g.height - gridRows))
+      const focus = selBlock ? selBlock.y0 : st.day === now.ymd ? rowAt(g, now.min) : -1
+      const span = selBlock ? selBlock.y1 - selBlock.y0 + 1 : 1
+      if (focus >= 0 && (focus < top || focus + span > top + gridRows)) top = Math.max(0, Math.min(focus - Math.floor(gridRows / 3), maxTop))
     }
+    st.lanesView = { scale: g.scale, rows: gridRows, height: g.height, top, y: r.y + 1, bottom: r.y + r.rows }
     const gy = r.y + 1
     const yOf = (row: number) => gy + row - top
     const visible = (y: number) => y >= gy && y < gy + gridRows
@@ -1054,11 +1063,28 @@ export function createUsman(deps: Deps) {
     }
   }
 
+  /** Scrolls the lanes by `rows` grid rows (minus is up), from wherever they are now. */
+  function scrollLanes(rows: number) {
+    const v = st.lanesView
+    if (!v || st.layout === "list") return
+    const top = Math.max(0, Math.min(v.top + rows, Math.max(0, v.height - v.rows)))
+    st.scrollMin = top * v.scale
+  }
+
   function keys(key: Key): boolean {
     const ch = key.name === "char" ? key.text : ""
     const rows = plan().rows
     const now = deps.clock()
-    if (key.name === "left" || ch === "h") goto(addDays(st.day, -1))
+    if (key.name === "mouse") {
+      const m = key.mouse
+      if (!m || (m.action !== "scroll-up" && m.action !== "scroll-down")) return false
+      scrollLanes(m.action === "scroll-up" ? -3 : 3)
+      return true
+    }
+    // Moving the selection or the day hands scrolling back to the automatic view.
+    if (["up", "down", "left", "right"].includes(key.name) || ["j", "k", "h", "l", "t"].includes(ch)) st.scrollMin = null
+    if (key.name === "pageup" || key.name === "pagedown") scrollLanes((key.name === "pageup" ? -1 : 1) * Math.max(1, (st.lanesView?.rows ?? 10) - 2))
+    else if (key.name === "left" || ch === "h") goto(addDays(st.day, -1))
     else if (key.name === "right" || ch === "l") goto(addDays(st.day, 1))
     else if (ch === "t") goto(now.ymd)
     else if (ch === "r") refresh()
