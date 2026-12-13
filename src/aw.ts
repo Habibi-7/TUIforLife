@@ -329,8 +329,9 @@ export function awStretches(day: AwDay, ymd: string, rules: Rule[], plan: Row[] 
 }
 
 /**
- * Whether a planned block happened: "done" when entries that match it cover at least half its
- * minutes, else "missed". An entry matches when its title contains the block's, or they share a
+ * Whether a planned block happened: "done" when you or an agent wrote an entry that matches it
+ * (finishing early is still done), or when ActivityWatch's matching guesses cover at least half
+ * its minutes; else "missed". An entry matches when its title contains the block's, or they share a
  * word (4+ letters, not a filler word), e.g. "Biology Lecture (also dashboard)" for "Biology Lecture".
  */
 export function outcome(row: Row, entries: Actual[]): "done" | "missed" {
@@ -343,7 +344,10 @@ export function outcome(row: Row, entries: Actual[]): "done" | "missed" {
     const overlap = Math.min(e, toMin(a.end)) - Math.max(s, toMin(a.start))
     if (overlap <= 0) continue
     const t = a.title.trim().toLowerCase()
-    if ((title && t.includes(title)) || words(a.title).some((w) => key.has(w))) covered += overlap
+    const matches = (title !== "" && t.includes(title)) || words(a.title).some((w) => key.has(w))
+    if (!matches) continue
+    if (a.source !== "aw") return "done"
+    covered += overlap
   }
   return covered * 2 >= e - s ? "done" : "missed"
 }

@@ -536,10 +536,16 @@ test("list view: past blocks go green ✓ when what happened matches, red ✗ wh
   // The current block and later ones get no verdict.
   assert.equal(mark("13:20-14:20").mark.text, " ")
   assert.equal(mark("14:30-15:50").mark.text, " ")
-  // Under half the block doesn't count: 20 of 60 minutes.
+  // ActivityWatch's guesses must cover half the block: 20 of 60 minutes isn't enough, 30 is.
   const row = { start: "11:00", end: "12:00", title: "Library Job", kind: "lever" as const }
-  assert.equal(outcome(row, [{ start: "11:00", end: "11:20", title: "Library Job", source: "you" }]), "missed")
-  assert.equal(outcome(row, [{ start: "11:00", end: "11:30", title: "library job: report", source: "you" }]), "done")
+  assert.equal(outcome(row, [{ start: "11:00", end: "11:20", title: "Library Job", source: "aw" }]), "missed")
+  assert.equal(outcome(row, [{ start: "11:00", end: "11:30", title: "library job: report", source: "aw" }]), "done")
+  // What you or an agent wrote counts however short: you said you did it.
+  assert.equal(outcome(row, [{ start: "11:00", end: "11:20", title: "Library Job", source: "you" }]), "done")
+  // A task done in 4 minutes of a 35-minute block, written down: done. The same from ActivityWatch: not enough.
+  const task: Row = { start: "16:50", end: "17:25", title: "Send the game to Sam", kind: "open", cal: undefined, lever: undefined, card: undefined, actual: undefined, event: undefined, id: undefined }
+  assert.equal(outcome(task, [{ start: "16:50", end: "16:54", title: "Sent the game to Sam", source: "you" }]), "done")
+  assert.equal(outcome(task, [{ start: "16:54", end: "16:56", title: "Send the game to Sam", source: "aw" }]), "missed")
 })
 
 test("signal status: open, s marks it done (green), a past day never marked reads missed (red); copy starts open", () => {
