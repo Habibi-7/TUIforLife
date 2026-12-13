@@ -334,18 +334,26 @@ export function awStretches(day: AwDay, ymd: string, rules: Rule[], plan: Row[] 
  * its minutes; else "missed". An entry matches when its title contains the block's, or they share a
  * word (4+ letters, not a filler word), e.g. "Biology Lecture (also dashboard)" for "Biology Lecture".
  */
+/**
+ * Whether what happened is the planned block: its title contains the block's (or the other way
+ * round), or they share a word (4+ letters, not a filler word). The one rule every view uses.
+ */
+export function matches(blockTitle: string, entryTitle: string): boolean {
+  const b = blockTitle.trim().toLowerCase()
+  const t = entryTitle.trim().toLowerCase()
+  if (b !== "" && t !== "" && (t.includes(b) || b.includes(t))) return true
+  const key = new Set(words(blockTitle))
+  return words(entryTitle).some((w) => key.has(w))
+}
+
 export function outcome(row: Row, entries: Actual[]): "done" | "missed" {
   const s = toMin(row.start)
   const e = toMin(row.end)
-  const title = row.title.trim().toLowerCase()
-  const key = new Set(words(row.title))
   let covered = 0
   for (const a of entries) {
     const overlap = Math.min(e, toMin(a.end)) - Math.max(s, toMin(a.start))
     if (overlap <= 0) continue
-    const t = a.title.trim().toLowerCase()
-    const matches = (title !== "" && t.includes(title)) || words(a.title).some((w) => key.has(w))
-    if (!matches) continue
+    if (!matches(row.title, a.title)) continue
     if (a.source !== "aw") return "done"
     covered += overlap
   }

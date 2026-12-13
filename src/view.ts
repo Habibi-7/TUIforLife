@@ -30,7 +30,7 @@ import {
 } from "./model.ts"
 import { type Cache, type Fetched, loadCache, mergeEvents, saveCache } from "./sources.ts"
 import { calendarSetups, type Config, configSources, defaultConfig } from "./config.ts"
-import { type AwDay, awStretches, outcome } from "./aw.ts"
+import { type AwDay, awStretches, matches, outcome } from "./aw.ts"
 import { by } from "./log.ts"
 import { type Actual, carve, loadPlan, readActual, readPlan, readRules, readStreaks, stamp, syncPlanFile, writeActual, writePlan } from "./store.ts"
 
@@ -663,7 +663,6 @@ export function createUsman(deps: Deps) {
     visible: (y: number) => boolean,
     mark: (x: number, y: number, len: number) => void,
   ) {
-    const key = (t: string) => t.trim().toLowerCase()
     for (const { e, lane, planned } of real) {
       const a = toMin(e.start)
       const b = toMin(e.end)
@@ -677,7 +676,7 @@ export function createUsman(deps: Deps) {
       const fg = guess ? GUESS : REAL
       const dim = guess ? GUESS_DIM : REAL_DIM
       const bgc = guess ? GUESS_BG : REAL_BG
-      const same = planned && (key(planned.title).startsWith(key(e.title)) || key(e.title).startsWith(key(planned.title)))
+      const same = planned != null && matches(planned.title, e.title)
       const mins = b - a
       const dur = mins >= 60 ? `${Math.floor(mins / 60)}h${mins % 60 ? `${mins % 60}m` : ""}` : `${mins}m`
       for (let y = y0; y <= y1; y++) {
@@ -727,7 +726,7 @@ export function createUsman(deps: Deps) {
       if (isSel) text(frame, r.x, y, "▌", { fg: selMark, bg })
       text(frame, r.x + 1, y, `${row.start}-${row.end}`, { fg: isPast && !isSel ? TXT.faint : isSel ? TXT.primary : TXT.secondary, bg, bold: isSel })
       const card = row.card ? `#${row.card}` : ""
-      // Past blocks: ✓ green if what happened matches the plan for half the block or more, else ✗ red.
+      // Past blocks: ✓ green when what happened matches (outcome in aw.ts, the rule every view shares), else ✗ red.
       const o = outcome(row, data().actual)
       const verdict = isPast || o === "done" ? o : null
       if (verdict) text(frame, r.x + 13, y, verdict === "done" ? "✓" : "✗", { fg: verdict === "done" ? DONE : MISSED, bg, bold: true })
