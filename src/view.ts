@@ -573,16 +573,17 @@ export function createUsman(deps: Deps) {
       const isSel = b.i === sel
       const isPast = past(row, now) && !isCur
       const bg: Color | undefined = isCur ? CUR_BG : isSel ? selBg : undefined
-      const st0 = rowStyle(row, isPast, undefined)
-      const edge = { fg: st0.fg as Color }
+      // Past blocks keep their own colors, only a touch lighter; the ✓ says whether they happened.
+      const st0 = rowStyle(row, false, undefined)
+      const edge = { fg: (isPast ? TXT.secondary : st0.fg) as Color }
       // Body: an edge on the left and a dithered fill, denser for the current block.
       const bodyRows = b.y1 - b.y0
       if (bodyRows > 0) {
         const y0 = yOf(b.y0 + 1)
         const body = { x: x + 1, y: y0, columns: laneW - 1, rows: bodyRows }
         // In the actual view the plan keeps its colors, a little lighter, and red stays for what happened.
-        const ramp = isPast ? RAMP.dim : isCur && !overlay ? RAMP.red : row.kind === "lever" ? [-1, 0x343a8c, 0x5560cc, 0x8a94f5, 0xb4bbff] : row.cal ? (ramps.get(row.cal) ?? CAL_RAMPS[3]) : RAMP.dim
-        const dens = (isCur ? 0.95 : isPast ? 0.7 : 0.9) * (overlay ? 0.75 : 1)
+        const ramp = isCur && !overlay ? RAMP.red : row.kind === "lever" ? [-1, 0x343a8c, 0x5560cc, 0x8a94f5, 0xb4bbff] : row.cal ? (ramps.get(row.cal) ?? CAL_RAMPS[3]) : RAMP.dim
+        const dens = (isCur ? 0.95 : isPast ? 0.8 : 0.9) * (overlay ? 0.75 : 1)
         // Blank the body first so the hour rules don't show through.
         for (let yy = 0; yy < bodyRows; yy++) if (visible(y0 + yy)) text(frame, x, y0 + yy, " ".repeat(laneW), 0)
         rampRect(frame, body, ramp, (u, v) => dens * (1 - 0.9 * u) ** 1.4 * (1 - 0.2 * v), gy, gridRows)
@@ -599,11 +600,11 @@ export function createUsman(deps: Deps) {
       if (!visible(y)) continue
       text(frame, x, y, " ".repeat(laneW), bg ? { bg } : 0)
       let cx = x
-      cx = text(frame, cx, y, row.start + " ", { fg: isPast && !isSel ? TXT.faint : isCur || isSel ? TXT.primary : TXT.secondary, bg, bold: isSel })
+      cx = text(frame, cx, y, row.start + " ", { fg: isPast && !isSel ? TXT.secondary : isCur || isSel ? TXT.primary : TXT.secondary, bg, bold: isSel })
       // No card number here: the footer shows the selected block's card.
-      const tst = rowStyle(row, isPast, bg, isCur && !overlay)
+      const tst = isPast ? { ...rowStyle(row, false, bg), fg: row.kind === "lever" ? LEVER : TXT.secondary, bold: false } : rowStyle(row, false, bg, isCur && !overlay)
       if (outcome(row, data().actual) === "done") cx = text(frame, cx, y, "✓ ", { fg: DONE, bg, bold: true })
-      text(frame, cx, y, truncate(row.title, Math.max(1, x + laneW - cx)), isSel && isPast ? { fg: TXT.secondary, bg } : tst)
+      text(frame, cx, y, truncate(row.title, Math.max(1, x + laneW - cx)), tst)
       mark(x, y, laneW)
     }
 
