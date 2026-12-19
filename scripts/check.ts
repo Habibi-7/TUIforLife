@@ -54,6 +54,7 @@ const COPIES = [
   { what: "a block copied field by field; use rowOf(r, { ...changes })", re: /\bstart: [\w?.]+\.start, end: [\w?.]+\.end, title: [^,]+, kind:/ },
   { what: "a plan copied field by field; use planOf(p, { ...changes })", re: /\brows: [^,]+, mode: [\w?.]+\.mode, reminder:/ },
   { what: "a block or plan copied with a spread; use rowOf or planOf", re: /\((r|row|p|plan|file)\): (Row|PlanFile) => \(\{ \.\.\./ },
+  { what: "a block or plan built without every field; type it AllOf<Row> / AllOf<PlanFile>, or use rowOf / planOf", re: /: (Row|PlanFile) = \{/ },
 ]
 const sources = ["app.ts", ...readdirSync(join(root, "src")).filter((f) => f.endsWith(".ts")).map((f) => `src/${f}`)]
 for (const f of sources) {

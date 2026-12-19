@@ -254,7 +254,7 @@ export function eventRows(events: CalEvent[], ymd: string): Row[] {
     const cm = rule?.cards === false ? null : CARD_IN_TITLE.exec(e.title)
     const title = (cm ? e.title.replace(CARD_IN_TITLE, "").trim() : "") || e.title.trim()
     const kind: Kind = cm ? "lever" : (rule?.kind ?? "fixed")
-    const row: Row = {
+    const row: AllOf<Row> = {
       start: hm(s.min),
       end: hm(Math.max(endMin, s.min)),
       title,
@@ -264,6 +264,7 @@ export function eventRows(events: CalEvent[], ymd: string): Row[] {
       card: cm ? Number(cm[1]) : undefined,
       actual: undefined,
       event: e.id,
+      moved: undefined,
       id: undefined,
     }
     rows.push(row)
