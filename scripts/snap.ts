@@ -1,30 +1,8 @@
-// Renders usman headlessly at the three target sizes and saves plain text to test/snapshots/.
-// The calendars and cards are stubbed, so it runs offline. Run: npm run snap
+// Rewrites test/snapshots/ from the dashboard as it draws now. Run it after a change to the screen
+// that you meant, then read the diff: npm test fails while a snapshot differs. Run: npm run snap
 import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
-import { createTestApp } from "tui"
-import { TEST_CONFIG, quiet } from "../test/setup.ts"
-import { makeClock } from "../src/model.ts"
-import { createUsman } from "../src/view.ts"
+import { SIZES, SNAPSHOTS, renderScreen, snapshotFile } from "../test/screen.ts"
 
-const root = join(import.meta.dirname, "..")
-const out = join(root, "test", "snapshots")
-mkdirSync(out, { recursive: true })
-const keys = (process.env.KEYS || "").split(",").filter(Boolean)
-const sizes = process.argv.length > 2 ? process.argv.slice(2).map((s) => s.split("x").map(Number)) : [[140, 45], [120, 40], [100, 30]]
-for (const [columns, rows] of sizes) {
-  const usman = createUsman({
-    dataDir: join(root, "examples", "data"),
-    assetsDir: join(root, "assets"),
-    clock: makeClock(process.env.NOW || "2026-12-09T13:30"),
-    config: TEST_CONFIG,
-    fetchEvents: quiet.fetchEvents,
-    fetchCards: quiet.fetchCards,
-    open: async () => {},
-  })
-  const app = createTestApp({ columns, rows, view: usman.view, keys: usman.keys })
-  for (const k of keys) app.press(k)
-  const screen = app.screen().map((l) => l.replace(/\s+$/, "")).join("\n") + "\n"
-  writeFileSync(join(out, `${columns}x${rows}.txt`), screen)
-  if (process.env.PRINT !== "0") console.log(`----- ${columns}x${rows}\n${screen}`)
-}
+mkdirSync(SNAPSHOTS, { recursive: true })
+for (const [columns, rows] of SIZES) writeFileSync(snapshotFile(columns, rows), renderScreen(columns, rows))
+console.log(`wrote ${SIZES.length} snapshots; review them with git diff test/snapshots`)

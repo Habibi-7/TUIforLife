@@ -32,7 +32,6 @@ export const heyEvent = (id: number, title: string, start: string, end: string, 
 })
 /** A fetch where HEY answered with `events`. */
 export const fetched = (events: CalEvent[] = []): Fetched => ({ events, sources: ["hey"], errors: [] })
-/** The dashboard's fetchers, answering nothing. */
 /**
  * The value, or a failed test saying what's missing. Use it on app.find(...) and other maybes:
  * unlike assert.ok, it also tells the type checker the value is there (npm run check).
@@ -41,4 +40,5 @@ export function must<T>(value: T | null | undefined, what: string): T {
   if (value === null || value === undefined) throw new Error(`missing: ${what}`)
   return value
 }
+/** The dashboard's fetchers, answering nothing. */
 export const quiet = { fetchEvents: async () => fetched(), fetchCards: async () => [] }

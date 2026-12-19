@@ -1,0 +1,30 @@
+// The dashboard drawn headlessly as plain text: the one renderer behind the snapshot test,
+// npm run snap (rewrite the snapshots) and npm run see (look at a screen without saving it).
+// The calendars and cards are stubbed and ActivityWatch is off, so it runs offline and the same everywhere.
+import { join } from "node:path"
+import { createTestApp } from "tui"
+import { TEST_CONFIG, quiet } from "./setup.ts"
+import { makeClock } from "../src/model.ts"
+import { createUsman } from "../src/view.ts"
+
+const root = join(import.meta.dirname, "..")
+/** The sizes the dashboard is designed for, and the snapshot files' names. */
+export const SIZES: [number, number][] = [[140, 45], [120, 40], [100, 30]]
+export const SNAPSHOTS = join(root, "test", "snapshots")
+export const snapshotFile = (columns: number, rows: number): string => join(SNAPSHOTS, `${columns}x${rows}.txt`)
+
+/** The example data at `columns`×`rows` after pressing `keys`, trailing spaces trimmed. */
+export function renderScreen(columns: number, rows: number, keys: string[] = [], now = "2026-12-09T13:30"): string {
+  const usman = createUsman({
+    dataDir: join(root, "examples", "data"),
+    assetsDir: join(root, "assets"),
+    clock: makeClock(now),
+    config: TEST_CONFIG,
+    fetchEvents: quiet.fetchEvents,
+    fetchCards: quiet.fetchCards,
+    open: async () => {},
+  })
+  const app = createTestApp({ columns, rows, view: usman.view, keys: usman.keys })
+  for (const k of keys) app.press(k)
+  return app.screen().map((l) => l.replace(/\s+$/, "")).join("\n") + "\n"
+}

@@ -52,7 +52,8 @@ npm test                     # headless dashboard tests and CLI tests
 npm run check                # type-checks app, tests and scripts; fails where the native build would act unlike Node
 npm run smoke                # after build: the same CLI session under ./usman and Node must match exactly
 npm run privacy              # fails if a tracked file could expose someone's data
-npm run snap                 # plain-text screens at 140x45, 120x40, 100x30 in test/snapshots/
+npm run see                  # print the dashboard as plain text (-- 100x30 --keys j,enter --now 2026-12-09T09:00)
+npm run snap                 # rewrite test/snapshots/ (npm test fails while the screen differs from them)
 npm run art                  # rebuild assets/*.ppm from assets/src/ (macOS sips)
 ```
 
@@ -219,7 +220,8 @@ The log stores facts, not conclusions: what counts as "moved late" or "slipped" 
 - `src/sources.ts`: the read-only fetches (iCal links, HEY, Fizzy), `open`, and `cache.json`.
 - `assets/hands.ppm`: the art, made from `assets/src/hands-of-god-and-adam.png` by `npm run art`.
 - `examples/data/`: a made-up person's sample day and streaks, used by the tests.
-- `scripts/snap.ts`, `scripts/make-art.ts`: snapshots and art.
+- `test/screen.ts`: the headless renderer behind the snapshot test, `scripts/snap.ts` and `scripts/see.ts`.
+- `scripts/make-art.ts`: the art.
 - `test/`: dashboard tests (`usman.test.ts`), CLI and store tests (`cli.test.ts`), setup and connections (`config.test.ts`), the iCal reader (`ics.test.ts`); `setup.ts` is the made-up person's config.
 - `scripts/privacy-check.ts`: run in CI with gitleaks; keeps personal data out of the repo.
 

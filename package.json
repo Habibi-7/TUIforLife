@@ -14,6 +14,7 @@
     "check": "node scripts/check.ts",
     "smoke": "node scripts/native-smoke.ts",
     "snap": "node scripts/snap.ts",
+    "see": "node scripts/see.ts",
     "art": "node scripts/make-art.ts",
     "build": "scriptc build app.ts -o usman",
     "start": "./usman",
