@@ -329,12 +329,6 @@ export function awStretches(day: AwDay, ymd: string, rules: Rule[], plan: Row[] 
 }
 
 /**
- * Whether a planned block happened: "done" when you or an agent wrote an entry that matches it
- * (finishing early is still done), or when ActivityWatch's matching guesses cover at least half
- * its minutes; else "missed". An entry matches when its title contains the block's, or they share a
- * word (4+ letters, not a filler word), e.g. "Biology Lecture (also dashboard)" for "Biology Lecture".
- */
-/**
  * Whether what happened is the planned block: its title contains the block's (or the other way
  * round), or they share a word (4+ letters, not a filler word). The one rule every view uses.
  */

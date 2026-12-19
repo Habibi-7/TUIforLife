@@ -2,7 +2,7 @@
 
 A one-screen daily dashboard for the life game: today's plan as a layered calendar, a compounding curve, a lever heat map, and habit streaks, in lavender and red, textured with dot-matrix dithering. Built with [tui](https://tui-sdk.dev/docs) and compiled to a native binary with scriptc.
 
-The same binary is a CLI, so agents (and you) can read and change the plan without touching code. See [AGENTS.md](AGENTS.md).
+The same binary is a CLI, so agents (and you) can read and change the plan without touching code. See [the skill](skills/usman/SKILL.md); to change the code, [AGENTS.md](AGENTS.md).
 
 ## Install
 
@@ -16,7 +16,7 @@ usman                        # open the dashboard
 
 The installer builds a native binary (or falls back to Node), links `usman` into `~/.local/bin`, and links the agent skill into `~/.claude/skills/usman` when `~/.claude` exists. Run `install.sh` again to update.
 
-Give it to an agent (Claude Code, Codex, Cursor and others): `npx skills@latest add Habibi-7/TUIforLife --skill=usman`. The skill installs the CLI on first use. See [AGENTS.md](AGENTS.md).
+Give it to an agent (Claude Code, Codex, Cursor and others): `npx skills@latest add Habibi-7/TUIforLife --skill=usman`. The skill installs the CLI on first use. See [skills/usman/SKILL.md](skills/usman/SKILL.md).
 
 ## Set it up (all optional)
 
@@ -100,7 +100,7 @@ Add `--json` for one JSON object on stdout. Exit codes: 0 ok, 1 runtime error, 2
 
 ## The screen
 
-- **Header:** date, mode (GRIND red, PLAY lavender), clock, today's lever score (`—` until the evening close), and the day as a dotted bar from the first block to the last, with a red mark at now. Under it, Now and Next, and, when the plan has one, the day's Signal (its limiting factor) with its status: `· open`, green `✓ done` once marked (s, or an agent), red `✗ missed` once the day is over unmarked. The lanes start a row lower. The signal's next action stays in the data for agents but isn't drawn, so the only Next on screen is the next block.
+- **Header:** date, mode (GRIND red, PLAY lavender), clock, today's lever score (`—` until the evening close), and how much of the day has gone: a dotted bar from midnight to midnight, filled up to now with a red edge, and its percentage. Under it, Now and Next, and, when the plan has one, the day's Signal (its limiting factor) with its status: `· open`, green `✓ done` once marked (s, or an agent), red `✗ missed` once the day is over unmarked. The lanes start a row lower. The signal's next action stays in the data for agents but isn't drawn, so the only Next on screen is the next block.
 - **Layered calendar:** a time axis with one lane per layer. FIXED (`fixed`), LEVERS (`lever`), HABITS (`habit`), LIFE (`open`, `buffer`), and ACTUAL when any row has `actual`. Empty lanes hide. The grid runs midnight to midnight and opens on 07:00-23:00, at the finest of 10, 15, 20 or 30 minutes a row that fits that window; the rest is a scroll away. A block's first row is `HH:MM Title`; its body is a field of braille dots in its calendar's color, dense on the left and thinning out (red for the current block). Two blocks that would share a row in a lane: the earlier one's tail is trimmed, or the later one is pushed down a row, keeping its real start time. The red now line crosses every lane but never covers text.
 - **Side panel**, top to bottom: the hands of God and Adam from Michelangelo's *Creation of Adam*, Atkinson-dithered in braille dots; COMPOUNDING; LEVERS (8 weeks); HABITS, a heat strip per habit with its current and best streak; then the day's REMINDER at the bottom right (in the footer when the panel isn't showing). Below 120 columns the chart and lever grid sit side by side under the plan. Below 80 columns the app asks for a wider window.
 - **List view (v):** one row per block. Past blocks are green ✓ when what happened matches them: anything you or an agent wrote that names the block (`usman did`, `d`), however short, since finishing early is still done; or ActivityWatch's guesses covering at least half the block. Red ✗ when not; a block marked done early shows ✓ too. Off-computer blocks stay red until someone records them. In the lanes, a done block's title starts with a green ✓.
@@ -222,7 +222,8 @@ The log stores facts, not conclusions: what counts as "moved late" or "slipped" 
 - `examples/data/`: a made-up person's sample day and streaks, used by the tests.
 - `test/screen.ts`: the headless renderer behind the snapshot test, `scripts/snap.ts` and `scripts/see.ts`.
 - `scripts/make-art.ts`: the art.
-- `test/`: dashboard tests (`usman.test.ts`), CLI and store tests (`cli.test.ts`), setup and connections (`config.test.ts`), the iCal reader (`ics.test.ts`); `setup.ts` is the made-up person's config.
+- `test/`: dashboard tests (`usman.test.ts`), CLI and store tests (`cli.test.ts`), setup and connections (`config.test.ts`), the iCal reader (`ics.test.ts`), the screen against its snapshots (`screen.test.ts`), random days for `carve` and `syncPlan` (`props.test.ts`), the docs against the code (`docs.test.ts`); `setup.ts` is the made-up person's config.
+- `scripts/check.ts`, `scripts/native-smoke.ts`: the type and native-build gates (`npm run check`, `npm run smoke`).
 - `scripts/privacy-check.ts`: run in CI with gitleaks; keeps personal data out of the repo.
 
 MIT licensed. See [LICENSE](LICENSE).
