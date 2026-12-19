@@ -20,6 +20,7 @@ import {
   longDate,
   nowPosition,
   parseTimeEdit,
+  rowOf,
   type Plan,
   signalStatus,
   type Row,
@@ -33,7 +34,7 @@ import { type Cache, type Fetched, loadCache, mergeEvents, saveCache } from "./s
 import { calendarSetups, type Config, configSources, defaultConfig } from "./config.ts"
 import { type AwDay, awStretches, matches, outcome } from "./aw.ts"
 import { by } from "./log.ts"
-import { type Actual, carve, loadPlan, readActual, readPlan, readRules, readStreaks, stamp, syncPlanFile, writeActual, writePlan } from "./store.ts"
+import { type Actual, carve, loadPlan, newPlan, planOf, readActual, readPlan, readRules, readStreaks, stamp, syncPlanFile, writeActual, writePlan } from "./store.ts"
 
 export interface Deps {
   dataDir: string
@@ -483,7 +484,7 @@ export function createUsman(deps: Deps) {
       const file = readPlan(deps.dataDir, st.day)
       if (!file?.signal) return say("No signal on this day. An agent sets one with usman plan set --signal.")
       const done = !file.signalDone
-      writePlan(deps.dataDir, { date: file.date, rows: file.rows, mode: file.mode, reminder: file.reminder, signal: file.signal, next: file.next, signalDone: done || undefined }, by("you"))
+      writePlan(deps.dataDir, planOf(file, { signalDone: done || undefined }), by("you"))
       st.data = null
       say(done ? "Signal marked done." : "Signal open again.")
     } catch (err) {
@@ -516,12 +517,12 @@ export function createUsman(deps: Deps) {
     if (next.start === row.start && next.end === row.end) return
     try {
       const file = readPlan(deps.dataDir, st.day)
-      const rows = (file ? file.rows : p.rows).map((r): Row => ({ ...r }))
+      const rows = (file ? file.rows : p.rows).map((r) => rowOf(r))
       const i = file ? rows.findIndex((r) => (row.id !== undefined ? r.id === row.id : r.start === row.start && r.title === row.title)) : ed.index
       if (i < 0) return say("That block changed meanwhile; try again.")
       const r = rows[i]
-      rows[i] = { start: next.start, end: next.end, title: r.title, kind: r.kind, cal: r.cal, lever: r.lever, card: r.card, actual: r.actual, event: r.event, moved: r.event !== undefined ? true : undefined, id: r.id }
-      writePlan(deps.dataDir, { date: st.day, rows, mode: file?.mode, reminder: file?.reminder, signal: file?.signal, next: file?.next, signalDone: file?.signalDone }, by("you"))
+      rows[i] = rowOf(r, { start: next.start, end: next.end, moved: r.event !== undefined ? true : undefined })
+      writePlan(deps.dataDir, planOf(file ?? newPlan(st.day), { rows }), by("you"))
       st.data = null
       const moved = plan().rows.findIndex((x) => x.start === next.start && x.title === row.title)
       if (moved >= 0) st.selection = { mode: "pinned", index: moved }

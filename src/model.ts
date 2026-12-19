@@ -44,6 +44,32 @@ export interface Row {
   /** Permanent: set when the block is first saved, kept through moves, renames and syncs. */
   id?: string
 }
+/** T with every field present (undefined when unset): a literal of this type names each one, so a new field fails to type-check until it's added. */
+export type AllOf<T> = { [K in keyof Required<T>]: T[K] }
+
+/**
+ * The one way to copy a block: `r` with the fields in `p` over it. An optional field given as
+ * undefined is cleared; start, end, title and kind can be replaced, not cleared.
+ * Builds every field in Row's order, so Node and the native build list keys alike (scriptc
+ * SC6014), and a field added to Row fails to type-check here until it's added below.
+ */
+export function rowOf<T extends Row>(r: T, p: Partial<Row> = {}): Row {
+  const out: AllOf<Row> = {
+    start: p.start ?? r.start,
+    end: p.end ?? r.end,
+    title: p.title ?? r.title,
+    kind: p.kind ?? r.kind,
+    cal: "cal" in p ? p.cal : r.cal,
+    lever: "lever" in p ? p.lever : r.lever,
+    card: "card" in p ? p.card : r.card,
+    actual: "actual" in p ? p.actual : r.actual,
+    event: "event" in p ? p.event : r.event,
+    moved: "moved" in p ? p.moved : r.moved,
+    id: "id" in p ? p.id : r.id,
+  }
+  return out
+}
+
 export interface Plan {
   date: string
   mode?: string

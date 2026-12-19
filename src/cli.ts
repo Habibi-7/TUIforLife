@@ -7,11 +7,11 @@
 import { existsSync, readdirSync, statSync } from "node:fs"
 import { type CalendarSetup, type Config, configPath, configSources, feedUrl, KIND_NAMES, publicConfig, readConfig, redact, systemTimeZone, validTimeZone, writeConfig } from "./config.ts"
 import { compound, curveNote, dayScore, gameStart } from "./compound.ts"
-import { addDays, type Cal, cardUrl, dayProgress, eventRows, habitStats, hm, longDate, nowPosition, type Kind, signalStatus, type Result, type Row, type Streaks, toMin, type Wall } from "./model.ts"
+import { addDays, type Cal, cardUrl, dayProgress, eventRows, habitStats, hm, longDate, nowPosition, type Kind, signalStatus, type Result, type Row, rowOf, type Streaks, toMin, type Wall } from "./model.ts"
 import { type AwDay, awStretches, cleanTitle, labelOf } from "./aw.ts"
 import { by, type Change, describe, readLog } from "./log.ts"
 import { type Fetched, loadCache, mergeEvents, saveCache } from "./sources.ts"
-import { type Actual, carve, checkActual, checkPlan, checkRow, checkRule, DataError, findRow, isDate, KINDS, MODES, planDates, type PlanFile, privateDir, readActual, readPlan, readRules, readStreaks, RESULTS, scoreItems, type Source, SOURCES, syncPlanFile, writeActual, writePlan, writeRules, writeStreaks } from "./store.ts"
+import { type Actual, carve, checkActual, checkPlan, checkRow, checkRule, DataError, findRow, isDate, KINDS, MODES, newPlan, planDates, planOf, type PlanFile, privateDir, readActual, readPlan, readRules, readStreaks, RESULTS, scoreItems, type Source, SOURCES, syncPlanFile, writeActual, writePlan, writeRules, writeStreaks } from "./store.ts"
 
 export interface Io {
   dataDir: string
@@ -101,8 +101,8 @@ interface DayRow {
   start: string
   end: string
   title: string
-  kind: string
-  cal: string | undefined
+  kind: Kind
+  cal: Cal | undefined
   lever: string | undefined
   card: number | undefined
   actual: string | undefined
@@ -166,7 +166,7 @@ function scoreView(s: Streaks, now: Wall) {
   }
 }
 
-const asRow = (r: DayRow): Row => ({ start: r.start, end: r.end, title: r.title, kind: r.kind as Kind, cal: r.cal as Cal | undefined, lever: r.lever, card: r.card, actual: r.actual, event: r.event, moved: r.moved, id: r.id })
+const asRow = (r: DayRow): Row => rowOf(r)
 
 function rowLine(n: number, r: Row, state = ""): string {
   const extra = `${r.lever ? `  [${r.lever}]` : ""}${r.card ? `  #${r.card}` : ""}${r.cal ? `  (${r.cal})` : ""}${state === "current" ? "  ← now" : ""}`
@@ -185,7 +185,7 @@ type Handler = (a: Args, io: Io) => { data: Record<string, unknown>; text: strin
 
 function editPlan(io: Io, a: Args, ymd: string, change: (p: PlanFile) => string) {
   // A new day's plan has every field, in PlanFile's order, so setting one later doesn't add a key.
-  const plan: PlanFile = readPlan(io.dataDir, ymd) ?? { date: ymd, rows: [], mode: undefined, reminder: undefined, signal: undefined, next: undefined, signalDone: undefined }
+  const plan: PlanFile = readPlan(io.dataDir, ymd) ?? newPlan(ymd)
   const what = change(plan)
   const saved = writePlan(io.dataDir, plan, changeOf(a))
   return { data: { date: ymd, change: what, plan: saved }, text: `${what}\n${saved.rows.map((r, i) => rowLine(i + 1, r)).join("\n")}` }
@@ -710,8 +710,8 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       const src = readPlan(io.dataDir, from)
       if (!src) throw new DataError("plan", `there is no plan for ${from}`)
       if (readPlan(io.dataDir, to) && !has(a, "force")) throw new DataError("plan", `${to} already has a plan; add --force to replace it`)
-      const rows = src.rows.map((r): Row => ({ start: r.start, end: r.end, title: r.title, kind: r.kind, cal: r.cal, lever: r.lever, card: r.card, actual: undefined, event: undefined, moved: undefined, id: undefined }))
-      const saved = writePlan(io.dataDir, { date: to, rows, mode: src.mode, reminder: src.reminder, signal: src.signal, next: src.next, signalDone: undefined }, changeOf(a))
+      const rows = src.rows.map((r) => rowOf(r, { actual: undefined, event: undefined, moved: undefined, id: undefined }))
+      const saved = writePlan(io.dataDir, planOf(src, { date: to, rows, signalDone: undefined }), changeOf(a))
       return { data: { date: to, from, plan: saved }, text: `Copied ${rows.length} blocks from ${from} to ${to}.` }
     },
   },

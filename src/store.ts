@@ -4,7 +4,7 @@
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { assignIds, by, type Change, diffEntries, diffPlan, diffRules, diffStreaks, keepFirstPlan, record } from "./log.ts"
-import { addDays, type Cal, type CalEvent, eventRows, type Habit, type Kind, type LeverDay, type Plan, type Result, type Row, type Streaks, toMin, zoned } from "./model.ts"
+import { addDays, type AllOf, type Cal, type CalEvent, eventRows, type Habit, type Kind, type LeverDay, type Plan, type Result, type Row, rowOf, type Streaks, toMin, zoned } from "./model.ts"
 
 export const KINDS: Kind[] = ["fixed", "lever", "habit", "open", "buffer"]
 export const RESULTS: Result[] = ["Done", "Partly", "No"]
@@ -25,6 +25,23 @@ export interface PlanFile {
   /** True once the signal was dealt with. Unset is open; after the day it reads as missed. */
   signalDone: boolean | undefined
 }
+
+/** The one way to copy a day's plan: `p` with `patch` over it. Same reasons as rowOf in model.ts. */
+export function planOf(f: PlanFile, p: Partial<PlanFile> = {}): PlanFile {
+  const out: AllOf<PlanFile> = {
+    date: p.date ?? f.date,
+    rows: p.rows ?? f.rows,
+    mode: "mode" in p ? p.mode : f.mode,
+    reminder: "reminder" in p ? p.reminder : f.reminder,
+    signal: "signal" in p ? p.signal : f.signal,
+    next: "next" in p ? p.next : f.next,
+    signalDone: "signalDone" in p ? p.signalDone : f.signalDone,
+  }
+  return out
+}
+
+/** A day with no plan yet: no blocks, every field unset. */
+export const newPlan = (date: string): PlanFile => ({ date, rows: [], mode: undefined, reminder: undefined, signal: undefined, next: undefined, signalDone: undefined })
 
 /** A failed rule, with the field it's about. */
 export class DataError extends Error {
@@ -170,7 +187,7 @@ export function checkRow(raw: unknown, where = "row"): Row {
   if (r.moved !== undefined && r.moved !== null && typeof r.moved !== "boolean") throw new DataError(`${where}.moved`, "must be true or false")
   // Only a calendar block can be moved away from its calendar time.
   const moved = r.moved === true && event !== undefined ? true : undefined
-  const row: Row = { start, end, title, kind, cal, lever: text("lever"), card, actual: text("actual"), event, moved, id }
+  const row: AllOf<Row> = { start, end, title, kind, cal, lever: text("lever"), card, actual: text("actual"), event, moved, id }
   return row
 }
 
@@ -201,7 +218,8 @@ export function checkPlan(raw: unknown, ymd: string): PlanFile {
   // Done only means something for a signal that is there.
   const signalDone = p.signalDone === true && signal ? true : undefined
   // One literal in PlanFile's field order, so Node and the native build list keys alike.
-  return { date: ymd, rows, mode, reminder, signal, next, signalDone }
+  const plan: AllOf<PlanFile> = { date: ymd, rows, mode, reminder, signal, next, signalDone }
+  return plan
 }
 
 export function checkStreaks(raw: unknown): Streaks {
@@ -429,11 +447,11 @@ export function writePlan(dir: string, plan: PlanFile, change: Change): PlanFile
   const valid = checkPlan(plan, plan.date)
   // Old blocks saved before ids existed get theirs first, so the diff sees the same blocks, not new ones.
   const old = before ? assignIds([], before.rows) : []
-  const checked: PlanFile = { date: valid.date, rows: assignIds(old, valid.rows), mode: valid.mode, reminder: valid.reminder, signal: valid.signal, next: valid.next, signalDone: valid.signalDone }
+  const checked = planOf(valid, { rows: assignIds(old, valid.rows) })
   // The first version: the file as it stood before its first logged change, or this one if it's new.
   keepFirstPlan(dir, plan.date, before ?? checked)
   writeJson(planPath(dir, plan.date), checked)
-  const was: PlanFile | null = before ? { date: before.date, rows: old, mode: before.mode, reminder: before.reminder, signal: before.signal, next: before.next, signalDone: before.signalDone } : null
+  const was = before ? planOf(before, { rows: old }) : null
   record(dir, "plan", plan.date, change, diffPlan(was, checked))
   return checked
 }
@@ -486,7 +504,7 @@ export function syncPlan(file: PlanFile, events: CalEvent[], ymd: string, source
   const live = (ev: string) => sources === null || sources.includes(ev.startsWith("hey:") ? "hey" : ev.split(":").slice(0, 2).join(":"))
   const ids = new Set<string>()
   for (const h of hey) if (h.event !== undefined) ids.add(h.event)
-  const rows = file.rows.map((r): Row => ({ start: r.start, end: r.end, title: r.title, kind: r.kind, cal: r.cal, lever: r.lever, card: r.card, actual: r.actual, event: r.event, moved: r.moved, id: r.id }))
+  const rows = file.rows.map((r) => rowOf(r))
   // Tie loose blocks to events no block has yet.
   const taken = new Set<string>()
   for (const r of rows) if (r.event !== undefined && ids.has(r.event)) taken.add(r.event)
@@ -519,10 +537,10 @@ export function syncPlan(file: PlanFile, events: CalEvent[], ymd: string, source
     if (!h) continue // the event left this day: deleted, or moved to another day
     // A block moved here keeps its own time until the calendar catches up; then the calendar owns it again.
     const keep = r.moved === true && (h.start !== r.start || h.end !== r.end)
-    out.push({ start: keep ? r.start : h.start, end: keep ? r.end : h.end, title: h.title, kind: r.kind, cal: h.cal ?? r.cal, lever: r.lever, card: r.card ?? h.card, actual: r.actual, event: r.event, moved: keep ? true : undefined, id: r.id })
+    out.push(rowOf(r, { start: keep ? r.start : h.start, end: keep ? r.end : h.end, title: h.title, cal: h.cal ?? r.cal, card: r.card ?? h.card, moved: keep ? true : undefined }))
   }
   for (const h of hey) if (h.event !== undefined && !taken.has(h.event)) out.push(h)
-  const plan: PlanFile = { date: file.date, rows: out.sort(byStart), mode: file.mode, reminder: file.reminder, signal: file.signal, next: file.next, signalDone: file.signalDone }
+  const plan = planOf(file, { rows: out.sort(byStart) })
   return { plan, changed: JSON.stringify(plan.rows) !== JSON.stringify(file.rows) }
 }
 

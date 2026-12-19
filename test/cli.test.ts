@@ -8,9 +8,9 @@ import { createTestApp } from "tui"
 import { awStretches, cleanTitle, labelOf, outcome, sessionOf, siteOf, siteOfTitle } from "../src/aw.ts"
 import { TEST_CONFIG, fetched, heyEvent, must } from "./setup.ts"
 import { runCli } from "../src/cli.ts"
-import { makeClock, type Row } from "../src/model.ts"
+import { makeClock, type Row, rowOf } from "../src/model.ts"
 import { readLog, firstPlanPath } from "../src/log.ts"
-import { checkPlan, findDataDir, planPath, readPlan, readRules, readStreaks, syncPlan, syncPlanFile } from "../src/store.ts"
+import { checkPlan, findDataDir, newPlan, planOf, planPath, readPlan, readRules, readStreaks, syncPlan, syncPlanFile } from "../src/store.ts"
 import { createUsman, DONE, MISSED } from "../src/view.ts"
 
 const DATA = join(import.meta.dirname, "..", "examples", "data")
@@ -706,4 +706,19 @@ test("log: the first saved plan is kept; HEY syncs log as sync and keep ids; das
   const sig = readLog(d).at(-1)!
   assert.deepEqual([sig.who, sig.changes[0].key, sig.changes[0].after], ["you", "signalDone", true])
   assert.equal(sig.simulated, undefined, "no NOW in the environment: real")
+})
+
+test("rowOf and planOf copy every field in file order; a patch replaces, and undefined clears", () => {
+  const r: Row = { start: "09:00", end: "10:00", title: "Deep work", kind: "lever", lever: "Build", card: 33, event: "hey:1", moved: true, id: "b_abc" }
+  const ROW_ORDER = ["start", "end", "title", "kind", "cal", "lever", "card", "actual", "event", "moved", "id"]
+  const same = rowOf(r)
+  assert.notEqual(same, r, "a new object")
+  assert.deepEqual(Object.keys(same), ROW_ORDER)
+  assert.deepEqual(JSON.parse(JSON.stringify(same)), r)
+  const moved = rowOf(r, { start: "09:30", end: "10:30", card: undefined, moved: undefined })
+  assert.deepEqual([moved.start, moved.end, moved.title, moved.card, moved.moved, moved.id], ["09:30", "10:30", "Deep work", undefined, undefined, "b_abc"])
+  const p = planOf(newPlan("2026-12-09"), { rows: [r], mode: "Grind" })
+  assert.deepEqual(Object.keys(p), ["date", "rows", "mode", "reminder", "signal", "next", "signalDone"])
+  assert.deepEqual([p.date, p.rows.length, p.mode, p.signal], ["2026-12-09", 1, "Grind", undefined])
+  assert.equal(planOf(p, { mode: undefined }).mode, undefined)
 })

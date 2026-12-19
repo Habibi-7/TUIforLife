@@ -5,7 +5,7 @@
 // events from it rebuilds every version the day went through.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { hm, type Row, zoned } from "./model.ts"
+import { hm, type Row, rowOf, zoned } from "./model.ts"
 import type { PlanFile } from "./store.ts"
 
 export type Who = "you" | "agent" | "sync"
@@ -159,7 +159,7 @@ export function assignIds(old: Row[], rows: Row[]): Row[] {
       take((o) => o.title === r.title && o.start === r.start) ??
       take((o) => o.title === r.title) ??
       newId()
-    return { start: r.start, end: r.end, title: r.title, kind: r.kind, cal: r.cal, lever: r.lever, card: r.card, actual: r.actual, event: r.event, moved: r.moved, id }
+    return rowOf(r, { id })
   })
 }
 
