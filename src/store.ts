@@ -167,7 +167,10 @@ export function checkRow(raw: unknown, where = "row"): Row {
   }
   if (r.id !== undefined && r.id !== null && (typeof r.id !== "string" || !/^b_[a-z0-9]+$/.test(r.id))) throw new DataError(`${where}.id`, "must be a block id like b_k3x9q2m1ab (set by usman; leave it out for a new block)")
   const id = typeof r.id === "string" ? r.id : undefined
-  const row: Row = { start, end, title, kind, cal, lever: text("lever"), card, actual: text("actual"), event, id }
+  if (r.moved !== undefined && r.moved !== null && typeof r.moved !== "boolean") throw new DataError(`${where}.moved`, "must be true or false")
+  // Only a calendar block can be moved away from its calendar time.
+  const moved = r.moved === true && event !== undefined ? true : undefined
+  const row: Row = { start, end, title, kind, cal, lever: text("lever"), card, actual: text("actual"), event, moved, id }
   return row
 }
 
@@ -483,7 +486,7 @@ export function syncPlan(file: PlanFile, events: CalEvent[], ymd: string, source
   const live = (ev: string) => sources === null || sources.includes(ev.startsWith("hey:") ? "hey" : ev.split(":").slice(0, 2).join(":"))
   const ids = new Set<string>()
   for (const h of hey) if (h.event !== undefined) ids.add(h.event)
-  const rows = file.rows.map((r): Row => ({ start: r.start, end: r.end, title: r.title, kind: r.kind, cal: r.cal, lever: r.lever, card: r.card, actual: r.actual, event: r.event, id: r.id }))
+  const rows = file.rows.map((r): Row => ({ start: r.start, end: r.end, title: r.title, kind: r.kind, cal: r.cal, lever: r.lever, card: r.card, actual: r.actual, event: r.event, moved: r.moved, id: r.id }))
   // Tie loose blocks to events no block has yet.
   const taken = new Set<string>()
   for (const r of rows) if (r.event !== undefined && ids.has(r.event)) taken.add(r.event)
@@ -514,7 +517,9 @@ export function syncPlan(file: PlanFile, events: CalEvent[], ymd: string, source
     }
     const h = byId.get(r.event)
     if (!h) continue // the event left this day: deleted, or moved to another day
-    out.push({ start: h.start, end: h.end, title: h.title, kind: r.kind, cal: h.cal ?? r.cal, lever: r.lever, card: r.card ?? h.card, actual: r.actual, event: r.event, id: r.id })
+    // A block moved here keeps its own time until the calendar catches up; then the calendar owns it again.
+    const keep = r.moved === true && (h.start !== r.start || h.end !== r.end)
+    out.push({ start: keep ? r.start : h.start, end: keep ? r.end : h.end, title: h.title, kind: r.kind, cal: h.cal ?? r.cal, lever: r.lever, card: r.card ?? h.card, actual: r.actual, event: r.event, moved: keep ? true : undefined, id: r.id })
   }
   for (const h of hey) if (h.event !== undefined && !taken.has(h.event)) out.push(h)
   const plan: PlanFile = { date: file.date, rows: out.sort(byStart), mode: file.mode, reminder: file.reminder, signal: file.signal, next: file.next, signalDone: file.signalDone }

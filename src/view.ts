@@ -19,6 +19,7 @@ import {
   leverScore,
   longDate,
   nowPosition,
+  parseTimeEdit,
   type Plan,
   signalStatus,
   type Row,
@@ -149,6 +150,8 @@ export type Selection = { mode: "follow" } | { mode: "pinned"; index: number }
 type Flash = { text: string; until: number } | null
 
 const FLASH_MS = 6000
+/** Two clicks on the same block this close together open its time. */
+const DOUBLE_CLICK_MS = 450
 /** In the actual view, columns of each lane left to the faded plan's start and title. */
 const ACT_OFF = 16
 /** How often the dashboard fetches HEY and Fizzy on its own. */
@@ -223,6 +226,11 @@ export function createUsman(deps: Deps) {
     scrollMin: null as number | null,
     /** The lanes' last geometry, so the wheel scrolls by what's on screen. */
     lanesView: null as null | { scale: number; rows: number; height: number; top: number; y: number; bottom: number },
+    /** The time being typed for a block (e, or a double-click): which block, and the text so far. */
+    edit: null as null | { day: string; index: number; text: string },
+    /** Where each block was drawn, so a click knows which one it hit. */
+    hits: [] as { x0: number; x1: number; y: number; i: number }[],
+    lastClick: { i: -1, at: 0 },
     redraw: () => {},
     quit: () => {},
   }
@@ -483,6 +491,58 @@ export function createUsman(deps: Deps) {
     }
   }
 
+  /** e: opens the time field on the focused block. */
+  function startEdit(index: number) {
+    const rows = plan().rows
+    const row = rows[index]
+    if (!row) return
+    st.selection = { mode: "pinned", index }
+    st.edit = { day: st.day, index, text: `${row.start}-${row.end}` }
+  }
+
+  /** Enter in the time field: saves the new time. A calendar block keeps it here (moved) until the calendar has it too. */
+  function saveEdit() {
+    const ed = st.edit
+    if (!ed) return
+    const p = plan()
+    const row = p.rows[ed.index]
+    if (!row || ed.day !== st.day) {
+      st.edit = null
+      return
+    }
+    const next = parseTimeEdit(ed.text, row.start, row.end)
+    if (typeof next === "string") return say(next)
+    st.edit = null
+    if (next.start === row.start && next.end === row.end) return
+    try {
+      const file = readPlan(deps.dataDir, st.day)
+      const rows = (file ? file.rows : p.rows).map((r): Row => ({ ...r }))
+      const i = file ? rows.findIndex((r) => (row.id !== undefined ? r.id === row.id : r.start === row.start && r.title === row.title)) : ed.index
+      if (i < 0) return say("That block changed meanwhile; try again.")
+      const r = rows[i]
+      rows[i] = { start: next.start, end: next.end, title: r.title, kind: r.kind, cal: r.cal, lever: r.lever, card: r.card, actual: r.actual, event: r.event, moved: r.event !== undefined ? true : undefined, id: r.id }
+      writePlan(deps.dataDir, { date: st.day, rows, mode: file?.mode, reminder: file?.reminder, signal: file?.signal, next: file?.next, signalDone: file?.signalDone }, by("you"))
+      st.data = null
+      const moved = plan().rows.findIndex((x) => x.start === next.start && x.title === row.title)
+      if (moved >= 0) st.selection = { mode: "pinned", index: moved }
+      say(`${row.title}: ${next.start}-${next.end}.${r.event !== undefined ? " Kept here; your calendar still has the old time." : ""}`)
+    } catch (err) {
+      say(`Couldn't change the time: ${(err as Error).message}`)
+    }
+  }
+
+  /** Keys while the time field is open: type, Backspace, Enter saves, Esc cancels. */
+  function editKey(key: Key): boolean {
+    const ed = st.edit
+    if (!ed) return false
+    if (key.name === "escape") st.edit = null
+    else if (key.name === "enter") saveEdit()
+    else if (key.name === "backspace") ed.text = ed.text.slice(0, -1)
+    else if (key.name === "char" && /^[0-9:+\-hm ]$/i.test(key.text ?? "")) ed.text += key.text
+    else if (key.name === "paste") ed.text += (key.text ?? "").trim()
+    return true
+  }
+
   function rowStyle(row: Row, isPast: boolean, bg: Color | undefined, bold = false): StyleInput {
     if (isPast) return { fg: TXT.faint, bg }
     if (row.kind === "lever") return { fg: LEVER, bg, bold: true }
@@ -590,6 +650,7 @@ export function createUsman(deps: Deps) {
         for (let yy = 0; yy < bodyRows; yy++) {
           const y = y0 + yy
           if (!visible(y)) continue
+          st.hits.push({ x0: x, x1: x + laneW, y, i: b.i })
           // The focused block's edge is a bright bar, so it stands out on any background.
           if (isSel) text(frame, x, y, yy === bodyRows - 1 ? "╹" : "┃", { fg: selMark, bold: true })
           else text(frame, x, y, yy === bodyRows - 1 ? "╵" : "│", edge)
@@ -598,6 +659,7 @@ export function createUsman(deps: Deps) {
       }
       const y = yOf(b.y0)
       if (!visible(y)) continue
+      st.hits.push({ x0: x, x1: x + laneW, y, i: b.i })
       text(frame, x, y, " ".repeat(laneW), bg ? { bg } : 0)
       let cx = x
       cx = text(frame, cx, y, row.start + " ", { fg: isPast && !isSel ? TXT.secondary : isCur || isSel ? TXT.primary : TXT.secondary, bg, bold: isSel })
@@ -723,6 +785,7 @@ export function createUsman(deps: Deps) {
       const isSel = l.i === sel
       const bg: Color | undefined = isCur ? CUR_BG : isSel ? selBg : undefined
       const isPast = past(row, now) && !isCur
+      st.hits.push({ x0: r.x, x1: r.x + r.columns, y, i: l.i })
       if (bg) text(frame, r.x, y, " ".repeat(r.columns), { bg })
       if (isSel) text(frame, r.x, y, "▌", { fg: selMark, bg })
       text(frame, r.x + 1, y, `${row.start}-${row.end}`, { fg: isPast && !isSel ? TXT.faint : isSel ? TXT.primary : TXT.secondary, bg, bold: isSel })
@@ -1006,11 +1069,29 @@ export function createUsman(deps: Deps) {
       text(frame, x, r.y, truncate(reminder, remW - 2), S.faint)
       sx += remW + 3
     }
+    if (st.edit && st.edit.day === st.day && p.rows[st.edit.index]) {
+      // The time field takes the footer: what's typed, and how to say it.
+      const row = p.rows[st.edit.index]
+      const head = `Time for ${truncate(row.title, 30)}: `
+      text(frame, r.x + 1, r.y, " ".repeat(w), 0)
+      let x = text(frame, r.x + 1, r.y, head, S.secondary)
+      x = text(frame, x, r.y, st.edit.text, { fg: TXT.primary, bold: true })
+      text(frame, x, r.y, "▏", { fg: selMark })
+      if (status) text(frame, x + 3, r.y, truncate(status[0], Math.max(0, r.x + 1 + w - x - 3)), status[1])
+      const hint: [string, string][] = [["⏎", "save"], ["esc", "cancel"], ["15:30-17:00", "both"], ["15:30", "start"], ["45m", "length"], ["+15", "shift"]]
+      let hx = r.x + 1
+      const clip = { x: r.x, y: r.y + 1, columns: r.columns - 1, rows: 1 }
+      for (const [k, label] of hint) {
+        hx = text(frame, hx, r.y + 1, k, S.key, clip)
+        hx = text(frame, hx + 1, r.y + 1, label, S.faint, clip) + 2
+      }
+      return
+    }
     if (status && sx - r.x < w) text(frame, sx, r.y, truncate(status[0], r.x + 1 + w - sx), status[1])
-    let help: [string, string][] = [["↑↓", "select"], ["←→", "day"], ["t", "today"], ["v", st.layout === "list" ? "lanes" : "list"], ["a", st.layout === "actual" ? "plan" : "actual"], ["g", "curve"], ["f", "cards"], ["d", "done"], ["s", "signal"], ["r", "refresh"], ["⏎", "open"], ["q", "quit"]]
+    let help: [string, string][] = [["↑↓", "select"], ["←→", "day"], ["t", "today"], ["v", st.layout === "list" ? "lanes" : "list"], ["a", st.layout === "actual" ? "plan" : "actual"], ["g", "curve"], ["f", "cards"], ["d", "done"], ["e", "time"], ["s", "signal"], ["r", "refresh"], ["⏎", "open"], ["q", "quit"]]
     // On a narrow screen the least-needed hints go first; their keys still work.
     const width = () => help.reduce((n, [k, l]) => n + k.length + 1 + l.length + 2, 0)
-    for (const k of ["g", "a", "v"]) if (width() > r.columns - 1) help = help.filter((h) => h[0] !== k)
+    for (const k of ["g", "e", "a", "v"]) if (width() > r.columns - 1) help = help.filter((h) => h[0] !== k)
     const clip = { x: r.x, y: r.y + 1, columns: r.columns - 1, rows: 1 }
     let x = r.x + 1
     for (const [k, label] of help) {
@@ -1020,6 +1101,7 @@ export function createUsman(deps: Deps) {
   }
 
   function view(frame: Frame) {
+    st.hits = []
     const light = isLight(frame.background)
     selBg = light ? SEL_BG : SEL_BG_DARK
     selMark = light ? SEL_MARK_LIGHT : SEL_MARK_DARK
@@ -1075,8 +1157,20 @@ export function createUsman(deps: Deps) {
     const ch = key.name === "char" ? key.text : ""
     const rows = plan().rows
     const now = deps.clock()
+    if (st.edit && key.name !== "mouse") return editKey(key)
     if (key.name === "mouse") {
       const m = key.mouse
+      // A click selects a block; a second click on it soon after opens its time.
+      if (m && m.action === "press" && m.button === "left") {
+        const hit = st.hits.find((h) => h.y === m.y && m.x >= h.x0 && m.x < h.x1)
+        if (!hit) return false
+        const again = st.lastClick.i === hit.i && Date.now() - st.lastClick.at < DOUBLE_CLICK_MS
+        st.lastClick = again ? { i: -1, at: 0 } : { i: hit.i, at: Date.now() }
+        st.edit = null
+        if (again) startEdit(hit.i)
+        else st.selection = { mode: "pinned", index: hit.i }
+        return true
+      }
       if (!m || (m.action !== "scroll-up" && m.action !== "scroll-down")) return false
       scrollLanes(m.action === "scroll-up" ? -3 : 3)
       return true
@@ -1090,6 +1184,10 @@ export function createUsman(deps: Deps) {
     else if (ch === "r") refresh()
     else if (ch === "s") toggleSignal()
     else if (ch === "d") toggleDone()
+    else if (ch === "e") {
+      if (!rows.length) say("Nothing to change on this day.")
+      else startEdit(selected(rows, st.day === now.ymd ? nowPosition(rows, now.min) : { current: -1, gapBefore: -1 }))
+    }
     else if (ch === "f") st.panel = st.panel === "cards" ? "stats" : "cards"
     else if (ch === "g") st.chart = (st.chart + 1) % CHART_VIEWS.length
     else if (ch === "v") st.layout = st.layout === "list" ? "lanes" : "list"

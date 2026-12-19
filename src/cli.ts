@@ -11,7 +11,7 @@ import { addDays, type Cal, cardUrl, dayProgress, eventRows, habitStats, hm, lon
 import { type AwDay, awStretches, cleanTitle, labelOf } from "./aw.ts"
 import { by, type Change, describe, readLog } from "./log.ts"
 import { type Fetched, loadCache, mergeEvents, saveCache } from "./sources.ts"
-import { type Actual, carve, checkActual, checkRow, checkRule, DataError, findRow, isDate, KINDS, MODES, planDates, type PlanFile, privateDir, readActual, readPlan, readRules, readStreaks, RESULTS, scoreItems, type Source, SOURCES, syncPlanFile, writeActual, writePlan, writeRules, writeStreaks } from "./store.ts"
+import { type Actual, carve, checkActual, checkPlan, checkRow, checkRule, DataError, findRow, isDate, KINDS, MODES, planDates, type PlanFile, privateDir, readActual, readPlan, readRules, readStreaks, RESULTS, scoreItems, type Source, SOURCES, syncPlanFile, writeActual, writePlan, writeRules, writeStreaks } from "./store.ts"
 
 export interface Io {
   dataDir: string
@@ -107,6 +107,7 @@ interface DayRow {
   card: number | undefined
   actual: string | undefined
   event: string | undefined
+  moved: boolean | undefined
   id: string | undefined
   minutes: number
   url: string | undefined
@@ -142,6 +143,7 @@ function dayView(io: Io, ymd: string) {
         card: r.card,
         actual: r.actual,
         event: r.event,
+        moved: r.moved,
         id: r.id,
         minutes: toMin(r.end) - toMin(r.start),
         url: r.card ? cardUrl(r.card) : undefined,
@@ -164,7 +166,7 @@ function scoreView(s: Streaks, now: Wall) {
   }
 }
 
-const asRow = (r: DayRow): Row => ({ start: r.start, end: r.end, title: r.title, kind: r.kind as Kind, cal: r.cal as Cal | undefined, lever: r.lever, card: r.card, actual: r.actual, event: r.event, id: r.id })
+const asRow = (r: DayRow): Row => ({ start: r.start, end: r.end, title: r.title, kind: r.kind as Kind, cal: r.cal as Cal | undefined, lever: r.lever, card: r.card, actual: r.actual, event: r.event, moved: r.moved, id: r.id })
 
 function rowLine(n: number, r: Row, state = ""): string {
   const extra = `${r.lever ? `  [${r.lever}]` : ""}${r.card ? `  #${r.card}` : ""}${r.cal ? `  (${r.cal})` : ""}${state === "current" ? "  ← now" : ""}`
@@ -326,23 +328,26 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
         throw new UsageError(`${key} takes a JSON list of strings, like '["Today","In Progress"]'`)
       }
       const fizzy = c.fizzy ?? { bin: undefined, board: "", columns: ["Today", "In Progress"] }
-      const next: Config = { name: c.name, timeZone: c.timeZone, start: c.start, ics: c.ics, hey: c.hey, cardsUrl: c.cardsUrl, fizzy: c.fizzy, private: { label: c.private.label, patterns: c.private.patterns } }
-      if (key === "name") next.name = v || undefined
-      else if (key === "timeZone") next.timeZone = v || systemTimeZone()
-      else if (key === "start") {
-        if (v && !isDate(v)) throw new UsageError("start takes a date, YYYY-MM-DD")
-        next.start = v || undefined
+      if (key === "start" && v && !isDate(v)) throw new UsageError("start takes a date, YYYY-MM-DD")
+      if ((key === "fizzy.columns" || key === "fizzy.bin") && !c.fizzy) throw new UsageError("set fizzy.board first")
+      if (key === "hey.bin" && !c.hey) throw new UsageError("add a HEY calendar first: usman calendar add NAME --hey ID")
+      const nextFizzy =
+        key === "fizzy.board" ? (v ? { bin: fizzy.bin, board: v, columns: fizzy.columns } : undefined)
+        : key === "fizzy.bin" ? { bin: v || undefined, board: fizzy.board, columns: fizzy.columns }
+        : key === "fizzy.columns" ? { bin: fizzy.bin, board: fizzy.board, columns: list().length ? list() : ["Today", "In Progress"] }
+        : c.fizzy
+      // One literal in Config's field order, never fields set afterwards: the native build lists keys
+      // in field order, Node in the order they were set (scriptc SC6014, checked by npm run check).
+      const next: Config = {
+        name: key === "name" ? v || undefined : c.name,
+        timeZone: key === "timeZone" ? v || systemTimeZone() : c.timeZone,
+        start: key === "start" ? v || undefined : c.start,
+        ics: c.ics,
+        hey: key === "hey.bin" && c.hey ? { bin: v || undefined, calendars: c.hey.calendars } : c.hey,
+        cardsUrl: key === "cardsUrl" ? v || undefined : c.cardsUrl,
+        fizzy: nextFizzy,
+        private: { label: key === "private.label" ? v || "Private" : c.private.label, patterns: key === "private.patterns" ? list() : c.private.patterns },
       }
-      else if (key === "cardsUrl") next.cardsUrl = v || undefined
-      else if (key === "fizzy.board") next.fizzy = v ? { bin: fizzy.bin, board: v, columns: fizzy.columns } : undefined
-      else if (key === "fizzy.columns" || key === "fizzy.bin") {
-        if (!c.fizzy) throw new UsageError("set fizzy.board first")
-        next.fizzy = key === "fizzy.bin" ? { bin: v || undefined, board: fizzy.board, columns: fizzy.columns } : { bin: fizzy.bin, board: fizzy.board, columns: list().length ? list() : ["Today", "In Progress"] }
-      } else if (key === "hey.bin") {
-        if (!c.hey) throw new UsageError("add a HEY calendar first: usman calendar add NAME --hey ID")
-        next.hey = { bin: v || undefined, calendars: c.hey.calendars }
-      } else if (key === "private.label") next.private.label = v || "Private"
-      else next.private.patterns = list()
       const saved = writeConfig(io.dataDir, next)
       return { data: { config: publicConfig(saved) }, text: `Set ${key}. Restart the dashboard to see it.` }
     },
@@ -634,19 +639,23 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
   },
   "plan edit": {
     usage: "usman plan edit DATE START|#N [--start ..] [--end ..] [--title ..] [--kind ..] [--lever ..] [--card ..] [--cal ..] [--actual ..] [--clear FIELD]",
-    summary: "Change one block, found by its start time or #position. --clear removes lever, card, cal or actual.",
+    summary: "Change one block, found by its start time or #position. --clear removes lever, card, cal or actual; --clear moved hands a moved calendar block back to the calendar's time. A new time on a calendar block is kept here (moved: true) until the calendar has the same time.",
     run: (a, io) => {
       const key = a.pos[1]
       if (!key) throw new UsageError("which block? Give its start time (13:20) or position (#3)")
       return editPlan(io, a, day(a.pos[0], io.clock()), (p) => {
         const i = findRow(p, key)
         const merged: Record<string, unknown> = { ...p.rows[i], ...rowFlags(a) }
+        const was = p.rows[i]
+        // A calendar block's new time is kept here (moved) until the calendar has it too.
+        if (was.event !== undefined && (merged.start !== was.start || merged.end !== was.end)) merged.moved = true
         for (const f of a.flags.clear || []) {
-          if (!["lever", "card", "cal", "actual"].includes(f)) throw new UsageError(`--clear takes lever, card, cal or actual, not ${f}`)
+          if (!["lever", "card", "cal", "actual", "moved"].includes(f)) throw new UsageError(`--clear takes lever, card, cal, actual or moved, not ${f}`)
           delete merged[f]
         }
         p.rows[i] = checkRow(merged)
-        return `Changed ${p.rows[i].start}-${p.rows[i].end} ${p.rows[i].title}.`
+        const note = p.rows[i].moved ? " Kept here; the calendar still has the old time." : was.moved && !p.rows[i].moved ? " The next sync puts it back at the calendar's time." : ""
+        return `Changed ${p.rows[i].start}-${p.rows[i].end} ${p.rows[i].title}.${note}`
       })
     },
   },
@@ -701,7 +710,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       const src = readPlan(io.dataDir, from)
       if (!src) throw new DataError("plan", `there is no plan for ${from}`)
       if (readPlan(io.dataDir, to) && !has(a, "force")) throw new DataError("plan", `${to} already has a plan; add --force to replace it`)
-      const rows = src.rows.map((r): Row => ({ start: r.start, end: r.end, title: r.title, kind: r.kind, cal: r.cal, lever: r.lever, card: r.card, actual: undefined, event: undefined, id: undefined }))
+      const rows = src.rows.map((r): Row => ({ start: r.start, end: r.end, title: r.title, kind: r.kind, cal: r.cal, lever: r.lever, card: r.card, actual: undefined, event: undefined, moved: undefined, id: undefined }))
       const saved = writePlan(io.dataDir, { date: to, rows, mode: src.mode, reminder: src.reminder, signal: src.signal, next: src.next, signalDone: undefined }, changeOf(a))
       return { data: { date: to, from, plan: saved }, text: `Copied ${rows.length} blocks from ${from} to ${to}.` }
     },
@@ -718,7 +727,8 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
         throw new DataError("stdin", `is not valid JSON (${(err as Error).message})`)
       }
       const obj = Array.isArray(raw) ? { rows: raw } : (raw as Record<string, unknown>)
-      const saved = writePlan(io.dataDir, { ...(obj as object), date: ymd } as PlanFile, changeOf(a))
+      // checkPlan builds the PlanFile in field order; a spread would put date last (scriptc SC6014).
+      const saved = writePlan(io.dataDir, checkPlan({ ...(obj as object), date: ymd }, ymd), changeOf(a))
       return { data: { date: ymd, plan: saved }, text: `Wrote ${saved.rows.length} blocks for ${ymd}.` }
     },
   },
@@ -872,6 +882,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           actual: "what happened, optional",
           id: "permanent block id, set by usman (b_...)",
           event: "the calendar event it mirrors, set by sync: hey:<id> or ics:<calendar>:<uid>@<start>",
+          moved: "true when its time was changed here and the calendar still has another: sync keeps this time until the calendar matches, then drops the mark",
         },
         config: {
           file: "<usman where>/config.json, readable only by you (0600). Change it with usman init, usman config set, usman calendar add/rm",

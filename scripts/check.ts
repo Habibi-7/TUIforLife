@@ -1,0 +1,56 @@
+// The static gate, run in CI and before every commit: npm run check
+// - app.ts and all it imports must type-check, and must not behave differently once compiled
+//   natively than under Node (scriptc's "divergences", e.g. SC6014 key order).
+// - Tests and scripts must type-check. They only run under Node, so what scriptc can't compile
+//   natively in them (SC2xxx) is fine; a TypeScript error is not.
+// Node runs .ts files without checking their types, so without this nothing ever does.
+import { execFile } from "node:child_process"
+import { readdirSync } from "node:fs"
+import { join } from "node:path"
+import { promisify } from "node:util"
+
+const root = join(import.meta.dirname, "..")
+const scriptc = join(root, "node_modules", ".bin", "scriptc")
+const run = promisify(execFile)
+
+interface Diagnostic {
+  code: string
+  category: string
+  severity: string
+  file: string
+  line: number
+  column: number
+  message: string
+}
+
+async function coverage(entry: string, failOn: string[]): Promise<{ failed: boolean; diagnostics: Diagnostic[] }> {
+  const args = ["coverage", entry, "--print", "diagnostics", ...failOn.flatMap((f) => ["--fail-on", f])]
+  // scriptc exits 1 when it finds what --fail-on names; the JSON on stdout says what.
+  const out = await run(scriptc, args, { cwd: root, maxBuffer: 64 << 20 }).catch((e: { stdout?: string; message: string }) => {
+    if (!e.stdout) throw new Error(`scriptc coverage ${entry} failed: ${e.message}`)
+    return { stdout: e.stdout, failed: true }
+  })
+  const { diagnostics } = JSON.parse(out.stdout) as { diagnostics: Diagnostic[] }
+  return { failed: "failed" in out, diagnostics }
+}
+
+const where = (d: Diagnostic) => `${d.file.replace(root + "/", "")}:${d.line}:${d.column}`
+const typeErrors = (ds: Diagnostic[]) => ds.filter((d) => d.severity === "error" && d.category === "invalid-source")
+
+const nodeOnly = [
+  ...readdirSync(join(root, "test")).filter((f) => f.endsWith(".ts")).map((f) => `test/${f}`),
+  ...readdirSync(join(root, "scripts")).filter((f) => f.endsWith(".ts")).map((f) => `scripts/${f}`),
+]
+const [app, ...rest] = await Promise.all([coverage("app.ts", ["divergences"]), ...nodeOnly.map((f) => coverage(f, []))])
+
+const problems: string[] = []
+for (const d of app.diagnostics) if (d.severity === "error" || d.category === "divergence") problems.push(`${where(d)}: ${d.code} ${d.message}`)
+if (app.failed && !problems.length) problems.push("app.ts: scriptc coverage --fail-on divergences failed; run it to see why")
+for (const r of rest) for (const d of typeErrors(r.diagnostics)) problems.push(`${where(d)}: ${d.code} ${d.message}`)
+const unique = [...new Set(problems)]
+
+if (unique.length) {
+  console.error(`check failed (${unique.length}):\n  ${unique.join("\n  ")}`)
+  process.exit(1)
+}
+console.log(`check passed: app.ts type-checks with no native divergences; ${nodeOnly.length} test and script files type-check`)

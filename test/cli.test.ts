@@ -6,11 +6,11 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { createTestApp } from "tui"
 import { awStretches, cleanTitle, labelOf, outcome, sessionOf, siteOf, siteOfTitle } from "../src/aw.ts"
-import { TEST_CONFIG, fetched, heyEvent } from "./setup.ts"
+import { TEST_CONFIG, fetched, heyEvent, must } from "./setup.ts"
 import { runCli } from "../src/cli.ts"
 import { makeClock, type Row } from "../src/model.ts"
 import { readLog, firstPlanPath } from "../src/log.ts"
-import { findDataDir, planPath, readPlan, readRules, readStreaks, syncPlan, syncPlanFile } from "../src/store.ts"
+import { checkPlan, findDataDir, planPath, readPlan, readRules, readStreaks, syncPlan, syncPlanFile } from "../src/store.ts"
 import { createUsman, DONE, MISSED } from "../src/view.ts"
 
 const DATA = join(import.meta.dirname, "..", "examples", "data")
@@ -224,7 +224,7 @@ test("every copy shares one data folder; an older data/ beside the app moves the
 test("a fetch makes the plan match HEY: moves, renames, new and deleted events", () => {
   const ev = heyEvent
   const row = (start: string, end: string, title: string, extra: Partial<Row> = {}): Row => ({ start, end, title, kind: "open", cal: undefined, lever: undefined, card: undefined, actual: undefined, event: undefined, ...extra })
-  const file = {
+  const file = checkPlan({
     date: "2026-12-09",
     mode: "Grind",
     rows: [
@@ -234,7 +234,7 @@ test("a fetch makes the plan match HEY: moves, renames, new and deleted events",
       row("21:10", "21:50", "Library Job", { kind: "lever", lever: "Build", card: 33 }),
       row("22:00", "22:10", "Only in the plan", { kind: "habit" }),
     ],
-  }
+  }, "2026-12-09")
   // Times are UTC; New York is UTC-5 in December.
   const first = [
     ev(1, "Library Job (Fizzy card 33)", "16:00", "17:00"), // 11:00: ties to the nearer Library Job
@@ -296,8 +296,7 @@ test("a lays what happened over the plan; a CLI write shows up live", () => {
   const t = new Date(Date.now() + 5000)
   utimesSync(join(d, "actual-2026-12-09.json"), t, t)
   app.resize(140, 45)
-  const hit = app.find("✓ Library")
-  assert.ok(hit, "a stretch that matches its block gets ✓")
+  const hit = must(app.find("✓ Library"), "a stretch that matches its block gets ✓")
   assert.equal(app.cell(hit.x - 2, hit.y).text, "┃", "solid edge, apart from the plan's │")
   assert.ok(app.find("→ Lunch"), "a stretch that replaced the plan gets →")
   app.press("a")
@@ -382,7 +381,7 @@ test("calendar sync keeps signal and next", () => {
   const p = readPlan(d, "2026-12-09")!
   assert.equal(p.rows.find((r) => r.event === "hey:7")!.start, "09:00", "the sync did rewrite the plan")
   assert.deepEqual([p.signal, p.next], ["Focus", "Close Slack"])
-  const s = syncPlan({ date: "2026-12-09", signal: "A", next: "B", rows: [] }, events, "2026-12-09")
+  const s = syncPlan(checkPlan({ date: "2026-12-09", signal: "A", next: "B", rows: [] }, "2026-12-09"), events, "2026-12-09")
   assert.deepEqual([s.plan.signal, s.plan.next], ["A", "B"])
 })
 
@@ -505,9 +504,8 @@ test("in the actual view, written stretches are red and ActivityWatch guesses bl
   return new Promise<void>((done) =>
     setTimeout(() => {
       app.press("a")
-      const red = app.find("Library")
-      const blue = app.find("thesis")
-      assert.ok(red && blue)
+      const red = must(app.find("Library"), "what you wrote")
+      const blue = must(app.find("thesis"), "ActivityWatch's guess")
       assert.equal(app.cell(red.x - 2, red.y).fg, "#ff4d5e")
       assert.equal(app.cell(blue.x - 2, blue.y).fg, "#4fb3ff")
       done()
@@ -523,8 +521,7 @@ test("list view: past blocks go green ✓ when what happened matches, red ✗ wh
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   app.press("v")
   const mark = (range: string) => {
-    const at = app.find(range)
-    assert.ok(at, range)
+    const at = must(app.find(range), range)
     return { mark: app.cell(at.x + 12, at.y), title: app.cell(at.x + 15, at.y) }
   }
   const pickle = mark("08:00-10:00")
@@ -559,8 +556,7 @@ test("signal status: open, s marks it done (green), a past day never marked read
   const app = render()
   assert.ok(app.find("Weekly report unwritten  · open"))
   app.press("s")
-  const done = app.find("✓ done")
-  assert.ok(done, "s marks it done")
+  const done = must(app.find("✓ done"), "s marks it done")
   assert.equal(app.cell(done.x, done.y).fg, DONE)
   assert.ok(app.find("Signal marked done."))
   assert.equal(cli(d, ["day", "today"]).json.signalStatus, "done", "saved to the plan file")
@@ -569,8 +565,7 @@ test("signal status: open, s marks it done (green), a past day never marked read
   // The next day, an unmarked signal on Dec 9 reads missed, in red, and stays on screen.
   const later = render("2026-12-10T09:00")
   later.press("left")
-  const missed = later.find("✗ missed")
-  assert.ok(missed)
+  const missed = must(later.find("✗ missed"), "✗ missed")
   assert.equal(later.cell(missed.x, missed.y).fg, MISSED)
   assert.equal(cli(d, ["day", "2026-12-09"]).json.signalStatus, "open", "the CLI's today is still Dec 9")
   // The CLI marks it too; a new signal text starts open; copying a day starts the signal open.

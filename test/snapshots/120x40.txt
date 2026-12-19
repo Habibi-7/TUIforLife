@@ -37,4 +37,4 @@
 
  Calculus exam prep  13:20-14:20  School  Lever: Learn
 
- ↑↓ select  ←→ day  t today  v list  a actual  g curve  f cards  d done  s signal  r refresh  ⏎ open  q quit
+ ↑↓ select  ←→ day  t today  v list  a actual  g curve  f cards  d done  e time  s signal  r refresh  ⏎ open  q quit

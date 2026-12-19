@@ -8,7 +8,7 @@ import { test } from "node:test"
 import { createTestApp } from "tui"
 import { compound, dayScore } from "../src/compound.ts"
 import { layDay } from "../src/lanes.ts"
-import { TEST_CONFIG, fetched, heyEvent } from "./setup.ts"
+import { TEST_CONFIG, fetched, heyEvent, must } from "./setup.ts"
 import { eventRows, makeClock, type Row, type Streaks, sortRows } from "../src/model.ts"
 import { CUR_BG, createUsman, SEL_BG, SEL_BG_DARK } from "../src/view.ts"
 
@@ -43,9 +43,7 @@ function setup(columns = 140, rows = 45, plan?: Row[]) {
 
 /** Where a block's first row says "HH:MM Title…". */
 function block(app: ReturnType<typeof setup>["app"], start: string, title: string) {
-  const at = app.find(`${start} ${title.slice(0, 4)}`)
-  assert.ok(at, `${start} ${title} is on screen`)
-  return at
+  return must(app.find(`${start} ${title.slice(0, 4)}`), `${start} ${title} on screen`)
 }
 
 // ---------- compounding ----------
@@ -153,8 +151,7 @@ test("no colored backgrounds except the current and selected rows and dither pix
 
 test("now line: red, on the 13:30 row, and not over block text", () => {
   const { app } = setup()
-  const line = app.find("── 13:30 ")
-  assert.ok(line)
+  const line = must(app.find("── 13:30 "), "the now line")
   assert.equal(app.cell(line.x, line.y).fg, "#ff4d5e")
   assert.ok(app.screen()[line.y - 1].startsWith(" 13:00"), "13:30 is the row under the 13:00 line")
   for (const row of PLAN_ROWS) {
@@ -200,8 +197,7 @@ test("calendar-only rows take their calendar and lane from the config", () => {
 
 test("header: mode, clock and day progress", () => {
   const { app } = setup()
-  const grind = app.find("GRIND")
-  assert.ok(grind)
+  const grind = must(app.find("GRIND"), "GRIND")
   assert.equal(app.cell(grind.x, grind.y).fg, "#ff4d5e")
   assert.ok(app.find("13:30:00"))
   // Midnight to midnight: 13:30 is 56% of the day, whatever is planned.
@@ -210,24 +206,21 @@ test("header: mode, clock and day progress", () => {
 
 test("reminder sits under the habits at the bottom right; narrow screens keep it in the footer", () => {
   const { app } = setup()
-  const rem = app.find("Crunches + push-ups in breaks")
-  const habits = app.find("HABITS")
-  assert.ok(rem && habits)
+  const rem = must(app.find("Crunches + push-ups in breaks"), "the reminder")
+  const habits = must(app.find("HABITS"), "HABITS")
   assert.ok(rem.y > habits.y, "below the habit strips")
   assert.ok(rem.x > 90, "in the right column")
   assert.ok(app.find("REMINDER"))
   assert.ok(app.find("Calculus exam prep  13:20-14:20  School  Lever: Learn"))
   app.resize(100, 30)
-  const help = app.find("t today")
-  const low = app.find("Crunches + push-ups in breaks")
-  assert.ok(low && help)
+  const help = must(app.find("t today"), "the key help")
+  const low = must(app.find("Crunches + push-ups in breaks"), "the reminder")
   assert.equal(help.y, low.y + 1, "in the footer, above the key help")
 })
 
 test("heat map shows the Dec 8 cell; habit streaks count Done, Partly breaks", () => {
   const { app } = setup()
-  const head = app.find("LEVERS last 8 weeks")
-  assert.ok(head)
+  const head = must(app.find("LEVERS last 8 weeks"), "the heat map")
   // Dec 8, 2026 is a Tuesday (row 2) in the current, last column (week 8).
   assert.equal(app.cell(head.x + 4 + 7 * 2, head.y + 2).text, "■")
   assert.equal(app.cell(head.x + 4 + 7 * 2, head.y + 1).text, "·", "Dec 7 has no lever day")

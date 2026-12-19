@@ -11,6 +11,8 @@
   "scripts": {
     "dev": "node app.ts",
     "test": "node --test test/*.test.ts",
+    "check": "node scripts/check.ts",
+    "smoke": "node scripts/native-smoke.ts",
     "snap": "node scripts/snap.ts",
     "art": "node scripts/make-art.ts",
     "build": "scriptc build app.ts -o usman",

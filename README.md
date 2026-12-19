@@ -49,6 +49,8 @@ Working on the code:
 ```sh
 npm run build                # npx scriptc build app.ts -o usman
 npm test                     # headless dashboard tests and CLI tests
+npm run check                # type-checks app, tests and scripts; fails where the native build would act unlike Node
+npm run smoke                # after build: the same CLI session under ./usman and Node must match exactly
 npm run privacy              # fails if a tracked file could expose someone's data
 npm run snap                 # plain-text screens at 140x45, 120x40, 100x30 in test/snapshots/
 npm run art                  # rebuild assets/*.ppm from assets/src/ (macOS sips)
@@ -82,6 +84,8 @@ Add `--json` for one JSON object on stdout. Exit codes: 0 ok, 1 runtime error, 2
 | ← / → or h / l | Previous / next day |
 | t | Today |
 | ↑ / ↓ or k / j | Select a block, in time order across lanes (the focused block gets a lighter shade and a bright bar on a dark terminal, a dark shade on a light one) |
+| e / double-click | Change the selected block's time: type `15:30-17:00`, `15:30` (keeps the length), `45m` or `1h30` (keeps the start), or `+15`/`-30` (shifts it), then Enter; Esc cancels. A calendar block keeps the new time here (your calendar isn't changed) until the calendar has it too |
+| Click | Select a block |
 | d | Mark the selected block done (green ✓, saved like `usman did`); `d` again takes it back |
 | s | Mark the day's signal done, or open again |
 | Wheel / PgUp / PgDn | Scroll the lanes through the whole day (they open on 07:00-23:00); moving the selection or the day snaps back |

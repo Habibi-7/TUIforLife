@@ -159,7 +159,7 @@ export function assignIds(old: Row[], rows: Row[]): Row[] {
       take((o) => o.title === r.title && o.start === r.start) ??
       take((o) => o.title === r.title) ??
       newId()
-    return { start: r.start, end: r.end, title: r.title, kind: r.kind, cal: r.cal, lever: r.lever, card: r.card, actual: r.actual, event: r.event, id }
+    return { start: r.start, end: r.end, title: r.title, kind: r.kind, cal: r.cal, lever: r.lever, card: r.card, actual: r.actual, event: r.event, moved: r.moved, id }
   })
 }
 
@@ -195,7 +195,7 @@ export function describe(d: Diff): string {
     const parts: string[] = []
     if (a.start !== b.start || a.end !== b.end) parts.push(`moved ${a.start}-${a.end} → ${b.start}-${b.end}`)
     if (a.title !== b.title) parts.push(`renamed "${a.title}" → "${b.title}"`)
-    const other = (["kind", "cal", "lever", "card", "actual", "event"] as const).filter((k) => a[k] !== b[k])
+    const other = (["kind", "cal", "lever", "card", "actual", "event", "moved"] as const).filter((k) => a[k] !== b[k])
     if (other.length) parts.push(`changed ${other.join(", ")}`)
     return `${b.title}: ${parts.join(", ") || "changed"}`
   }

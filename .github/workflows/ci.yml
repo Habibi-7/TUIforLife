@@ -16,7 +16,19 @@ jobs:
           node-version: 24
       - run: npm ci --no-audit --no-fund
       - run: npm run privacy
+      - run: npm run check
       - run: npm test
+  native:
+    # The binary people install: build it, then run the same CLI session under it and Node.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run smoke
   secrets:
     runs-on: ubuntu-latest
     steps:

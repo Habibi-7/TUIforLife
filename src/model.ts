@@ -39,6 +39,8 @@ export interface Row {
   actual?: string
   /** The calendar event this block mirrors ("hey:123", "ics:School:uid@2026-12-09T15:00Z"). A fetch updates its time and title; it goes if the event does. */
   event?: string
+  /** Its time was changed here, not in the calendar: sync keeps this start and end until the calendar has the same ones. */
+  moved?: boolean
   /** Permanent: set when the block is first saved, kept through moves, renames and syncs. */
   id?: string
 }
@@ -312,4 +314,48 @@ export function signalStatus(signal: string | undefined, done: boolean | undefin
   if (!signal?.trim()) return null
   if (done) return "done"
   return ymd < today ? "missed" : "open"
+}
+
+/**
+ * A block's new time from what someone typed, or a message saying what's wrong with it.
+ * "15:30-17:00" sets both ends; "15:30" (or "1530") moves the start and keeps the length;
+ * "45m", "1h", "1h30" or "90" sets the length and keeps the start; "+15" or "-30" shifts the whole block.
+ */
+export function parseTimeEdit(input: string, start: string, end: string): { start: string; end: string } | string {
+  const s0 = toMin(start)
+  const len = toMin(end) - s0
+  const t = input.trim().toLowerCase().replace(/\s+/g, "")
+  const clock = (x: string): number => {
+    const m = /^(\d{1,2}):?(\d{2})$/.exec(x)
+    if (!m) return NaN
+    const h = Number(m[1])
+    const mi = Number(m[2])
+    return h > 24 || mi > 59 || (h === 24 && mi > 0) ? NaN : h * 60 + mi
+  }
+  const out = (a: number, b: number): { start: string; end: string } | string => {
+    if (a < 0 || b > 1440) return "The block has to stay within the day (00:00-24:00)."
+    if (b <= a) return "The end has to come after the start."
+    return { start: hm(a), end: hm(b) }
+  }
+  if (!t) return "Type a time like 15:30-17:00, 15:30, 45m or +15."
+  const span = /^(\d{1,2}:?\d{2})[-–](\d{1,2}:?\d{2})$/.exec(t)
+  if (span) {
+    const a = clock(span[1])
+    const b = clock(span[2])
+    return Number.isNaN(a) || Number.isNaN(b) ? "Use 24-hour times, like 15:30-17:00." : out(a, b)
+  }
+  const shift = /^([+-])(\d+)(m|min)?$/.exec(t) ?? /^([+-])(\d+)h(\d+)?m?$/.exec(t)
+  if (shift) {
+    const mins = t.includes("h") ? Number(shift[2]) * 60 + Number(shift[3] || 0) : Number(shift[2])
+    const d = shift[1] === "-" ? -mins : mins
+    return out(s0 + d, s0 + d + len)
+  }
+  const dur = /^(?:(\d+)h)?(?:(\d+)m?(?:in)?)?$/.exec(t)
+  if (dur && (dur[1] !== undefined || dur[2] !== undefined) && !/^\d{3,4}$/.test(t) && !t.includes(":")) {
+    const mins = Number(dur[1] || 0) * 60 + Number(dur[2] || 0)
+    return mins > 0 ? out(s0, s0 + mins) : "The length has to be more than 0 minutes."
+  }
+  const a = clock(t)
+  if (!Number.isNaN(a)) return out(a, a + len)
+  return "Type a time like 15:30-17:00, 15:30, 45m or +15."
 }
