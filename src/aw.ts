@@ -333,14 +333,26 @@ export function awStretches(day: AwDay, ymd: string, rules: Rule[], plan: Row[] 
  * round), or they share a word (4+ letters, not a filler word). The one rule every view uses.
  */
 export function matches(blockTitle: string, entryTitle: string): boolean {
-  const b = blockTitle.trim().toLowerCase()
-  const t = entryTitle.trim().toLowerCase()
-  if (b !== "" && t !== "" && (t.includes(b) || b.includes(t))) return true
+  if (sameName(blockTitle, entryTitle)) return true
   const key = new Set(words(blockTitle))
   return words(entryTitle).some((w) => key.has(w))
 }
 
+/** The same thing by name: one title contains the other. Stricter than `matches`, which also takes a shared word. */
+function sameName(blockTitle: string, entryTitle: string): boolean {
+  const b = blockTitle.trim().toLowerCase()
+  const t = entryTitle.trim().toLowerCase()
+  return b !== "" && t !== "" && (t.includes(b) || b.includes(t))
+}
+
+/**
+ * Whether a block got done. Done when something written (you or an agent) by the block's name is
+ * on the day at any time: earlier or later than planned still counts, and the actual layer keeps
+ * the real time. Otherwise done when a written entry that matches overlaps it, or when
+ * ActivityWatch's matching guesses cover at least half of it.
+ */
 export function outcome(row: Row, entries: Actual[]): "done" | "missed" {
+  if (entries.some((a) => a.source !== "aw" && sameName(row.title, a.title))) return "done"
   const s = toMin(row.start)
   const e = toMin(row.end)
   let covered = 0

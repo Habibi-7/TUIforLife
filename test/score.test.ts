@@ -56,6 +56,20 @@ test("a habit is Done when a block with its card or name is done; skipping it ke
   assert.equal(st.best, 2)
 })
 
+test("done late or early still counts: what you wrote by the block's name, at any time that day", () => {
+  const s: Streaks = { levers: { days: [] }, habits: [{ name: "My Why", days: [] }] }
+  const rows = [block("12:50", "13:05", "My Why", "habit"), block("09:00", "10:00", "Report", "lever")]
+  const late = withPlans(s, [day("2026-12-08", rows, [did("13:40", "13:53", "My why"), did("15:00", "15:30", "Weekly report")])], NOON)
+  assert.deepEqual(late.habits[0].days.map((d) => `${d.date} ${d.result}`), ["2026-12-08 Done"], "My Why logged 35 minutes after its block")
+  assert.equal(late.levers.days[0].score, 1, "the report written up in the afternoon")
+  const guess = withPlans(s, [day("2026-12-08", rows, [did("13:40", "13:53", "My Why", "aw")])], NOON)
+  assert.deepEqual(guess.habits[0].days.map((d) => d.result), ["No"], "an ActivityWatch guess at another time doesn't count")
+  const word = withPlans(s, [day("2026-12-08", rows, [did("15:00", "15:30", "Report card for Sam's school")])], NOON)
+  assert.equal(word.levers.days[0].score, 1, "the name is in the entry's title")
+  const other = withPlans(s, [day("2026-12-08", rows, [did("15:00", "15:30", "Why we read")])], NOON)
+  assert.deepEqual(other.habits[0].days.map((d) => d.result), ["No"], "sharing one word at another time isn't the same thing")
+})
+
 test("a day where everything was skipped leaves p where it was; a day with nothing planned is missed", () => {
   const skippedDay = day("2026-12-08", [block("09:00", "10:00", "Run", "lever", { skipped: true })])
   const shown = withPlans(empty(), [skippedDay], NOON)
