@@ -1,4 +1,4 @@
- Wed Dec 9, 2026  today   GRIND   13:30:00                     levers —   day ⠕⢅⢕⢕⢝⢵⢽⢽█⢕⢝⢕⢝⢕⢝⢕  56%
+ Wed Dec 9, 2026  today   GRIND   13:30:00                    levers 0%   day ⠕⢅⢕⢕⢝⢵⢽⢽█⢕⢝⢕⢝⢕⢝⢕  56%
  Now  Calculus exam prep  13:20-14:20  50m left      Next  Statistics & Data Analysis 14:30
 
        FIXED                        LEVERS                       HABITS              LIFE
@@ -15,16 +15,16 @@
                                                                                                    ↓
 
  COMPOUNDING  1 year                         g   │ LEVERS last 8 weeks
-   38×                            1%/day → 37.8× │ Mon · · · · · · · ·   Tue 12-08
-                                           ⣠⢴⢽⢝⢕ │     · · · · · · · ■   67%
-                                       ⢀⣠⢴⢿⢽⢝⢕⠝⢕ │ Wed · · · · · · · ·   ◧ Report update
-                                  ⢀⣀⢤⢴⢾⢽⢝⢝⠝⠕⠕⠅⠕⠅ │     · · · · · · ·     ■ Usman first step
-                         ⣀⣀⣀⢤⢤⢴⢶⢖⢝⠝⢝⠝⠕⠕⠅⠕⠅⠕⠅⠁⠅⠁⠅ │ Fri · · · · · · ·     ◧ Reading
+   38×                            1%/day → 37.8× │ Mon · · · · · · · ·   Wed 12-09
+                                           ⣠⢴⢽⢝⢕ │     · · · · · · · ■   0%
+                                       ⢀⣠⢴⢿⢽⢝⢕⠝⢕ │ Wed · · · · · · · ■   □ Library Job: weekly rep…
+                                  ⢀⣀⢤⢴⢾⢽⢝⢝⠝⠕⠕⠅⠕⠅ │     · · · · · · ·     □ Usman project
+                         ⣀⣀⣀⢤⢤⢴⢶⢖⢝⠝⢝⠝⠕⠕⠅⠕⠅⠕⠅⠁⠅⠁⠅ │ Fri · · · · · · ·
   0.00 ⢶⢤⢤⢤⢤⢤⢶⢶⢶⢶⢶⢶⢶⢾⢽⠟⢽⠝⠝⠽⠝⠝⠥⠑⠅⠱⠅⠅⠥⠁⠅⠡⠅⠅⠥⠁⠅⠡⠅⠅⠤ │     · · · · · · ·
        Dec 8                           Dec 7 '27 │ Sun · · · · · · ·
- p 1.0044  +0.44% since Dec 8                    │
- Flat for 1 day. Levers are happening at half s… │
+ p 0.9943  -0.57% since Dec 8                    │
+ Down 0.6% this week. Levers slipped.            │
 
  Calculus exam prep  13:20-14:20  School  Lever: Learn
  ◆ Crunches + push-ups in breaks (card 48)
- ↑↓ select  ←→ day  t today  v list  f cards  d done  s signal  r refresh  ⏎ open  q quit
+ ↑↓ select  ←→ day  t today  v list  f cards  d done  x skip  s signal  r refresh  ⏎ open  q quit

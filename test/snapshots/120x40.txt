@@ -1,4 +1,4 @@
- Wed Dec 9, 2026  today   GRIND   13:30:00                                     levers —   day ⠕⢅⠕⢕⢕⢕⢝⢽⢽⢽█⢕⢝⢕⢝⢕⢝⢕⢝⢕  56%
+ Wed Dec 9, 2026  today   GRIND   13:30:00                                    levers 0%   day ⠕⢅⠕⢕⢕⢕⢝⢽⢽⢽█⢕⢝⢕⢝⢕⢝⢕⢝⢕  56%
  Now  Calculus exam prep  13:20-14:20  50m left      Next  Statistics & Data Analysis 14:30
 
        FIXED                LEVERS               HABITS        LIFE         │ COMPOUNDING  1 year                    g
@@ -13,15 +13,15 @@
  11:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄11:00 Library Job: …┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │                 ⢀⣀⣀⣠⢤⢴⢶⢾⠟⢝⠝⠕⠕⠅⠕⠅⠅⠅⠅⠅⠁⠅⠁⠅⠁⠄
                             ╵⢽⢝⢝⢝⢕⠕⢕⠕⠅⠕⠅⠁⠅⠁⠅⠁ ⠁                             │  0.00 ⢿⢶⢶⢶⢶⢶⢞⢽⠟⠟⠝⠝⠟⠕⠝⠇⠑⠅⠃⠕⠁⠇⠑⠅⠃⠕⠁⠇⠑⠄⠃⠔⠁⠆⠑⠄
  12:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄12:05 Lu…┄┄┄ │       Dec 8                      Dec 7 '27
-                            12:45 Usman project                ╵⢝⢕⠕⠅⠅⠅⠁     │ p 1.0044  +0.44% since Dec 8
- 13:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄13:20 Calculus exam…┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │ Flat for 1 day. Levers are happening at h…
+                            12:45 Usman project                ╵⢝⢕⠕⠅⠅⠅⠁     │ p 0.9943  -0.57% since Dec 8
+ 13:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄13:20 Calculus exam…┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │ Down 0.6% this week. Levers slipped.
  ── 13:30 ──────────────────┃────────────────────────────────────────────── │
  14:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╹⢽⢝⢽⢝⢕⢝⢕⠕⢕⠕⠅⠕⠅⠁⠅⠁⠄⠁ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │ LEVERS last 8 weeks
-       14:30 Statistics & …                                                 │ Mon · · · · · · · ·   Tue 12-08
- 15:00 │⢿⢽⢝⢽⢝⢕⢕⢕⠕⢅⠕⠅⠅⠅⠁⠄⠁⠄⠁┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │     · · · · · · · ■   67%
-       ╵⢝⢽⢝⢕⢝⢕⠕⢕⠕⠅⠕⠅⠁⠅⠁⠄⠁ ⠁                                                 │ Wed · · · · · · · ·   ◧ Report update
- 16:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │     · · · · · · ·     ■ Usman first step
-                                                                            │ Fri · · · · · · ·     ◧ Reading
+       14:30 Statistics & …                                                 │ Mon · · · · · · · ·   Wed 12-09
+ 15:00 │⢿⢽⢝⢽⢝⢕⢕⢕⠕⢅⠕⠅⠅⠅⠁⠄⠁⠄⠁┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │     · · · · · · · ■   0%
+       ╵⢝⢽⢝⢕⢝⢕⠕⢕⠕⠅⠕⠅⠁⠅⠁⠄⠁ ⠁                                                 │ Wed · · · · · · · ■   □ Library Job: week…
+ 16:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │     · · · · · · ·     □ Usman project
+                                                                            │ Fri · · · · · · ·
  17:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄17:20 Di…┄┄┄ │     · · · · · · ·
                                                                ╵⢟⢝⠝⠅⠅⠅⠁     │ Sun · · · · · · ·
  18:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄18:00 Piano  ┄┄┄┄┄┄┄┄┄┄┄┄┄ │
@@ -37,4 +37,4 @@
 
  Calculus exam prep  13:20-14:20  School  Lever: Learn
 
- ↑↓ select  ←→ day  t today  v list  a actual  g curve  f cards  d done  e time  s signal  r refresh  ⏎ open  q quit
+ ↑↓ select  ←→ day  t today  v list  a actual  f cards  d done  x skip  e time  s signal  r refresh  ⏎ open  q quit

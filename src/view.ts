@@ -34,7 +34,8 @@ import { type Cache, type Fetched, loadCache, mergeEvents, saveCache } from "./s
 import { calendarSetups, type Config, configSources, defaultConfig } from "./config.ts"
 import { type AwDay, awStretches, matches, outcome } from "./aw.ts"
 import { by } from "./log.ts"
-import { type Actual, carve, loadPlan, newPlan, planOf, readActual, readPlan, readRules, readStreaks, stamp, syncPlanFile, writeActual, writePlan } from "./store.ts"
+import { scored } from "./score.ts"
+import { type Actual, carve, dirStamp, loadPlan, newPlan, planOf, readActual, readPlan, readRules, readStreaks, stamp, syncPlanFile, writeActual, writePlan } from "./store.ts"
 
 export interface Deps {
   dataDir: string
@@ -270,7 +271,16 @@ export function createUsman(deps: Deps) {
     return st.data
   }
   const plan = () => data().plan
-  const streaks = () => data().streaks
+  /** The streaks as shown: streaks.json with every day's plan scored in (src/score.ts), redone when a file, the calendar or the minute changes. */
+  let shown: { key: string; streaks: Streaks } | null = null
+  function streaks(): Streaks {
+    const now = deps.clock()
+    const raw = data()
+    const key = `${dirStamp(deps.dataDir)}|${raw.key}|${st.heyVersion}|${now.ymd}|${now.min}`
+    if (shown && shown.key === key) return shown.streaks
+    shown = { key, streaks: scored(deps.dataDir, raw.streaks, now, st.cache.calendar.events) }
+    return shown.streaks
+  }
   function say(text: string) {
     st.flash = { text, until: Date.now() + FLASH_MS }
   }
@@ -478,6 +488,29 @@ export function createUsman(deps: Deps) {
     }
   }
 
+  /**
+   * x: skips the focused block, or counts it again. A skipped block couldn't happen for a reason
+   * outside the plan (gym closed): the day's score leaves it out instead of counting it as not done.
+   */
+  function toggleSkip() {
+    const p = plan()
+    if (!p.rows.length) return
+    const row = p.rows[selected(p.rows, posOf(p.rows, deps.clock()))]
+    const skip = !row.skipped
+    try {
+      const file = readPlan(deps.dataDir, st.day)
+      const rows = (file ? file.rows : p.rows).map((r) => rowOf(r))
+      const i = file ? rows.findIndex((r) => (row.id !== undefined ? r.id === row.id : r.start === row.start && r.title === row.title)) : p.rows.indexOf(row)
+      if (i < 0) return say("That block changed meanwhile; try again.")
+      rows[i] = rowOf(rows[i], { skipped: skip || undefined })
+      writePlan(deps.dataDir, planOf(file ?? newPlan(st.day), { rows }), by("you"))
+      st.data = null
+      say(skip ? `Skipped ${row.title}: it won't count against the day.` : `${row.title} counts again.`)
+    } catch (err) {
+      say(`Couldn't skip it: ${(err as Error).message}`)
+    }
+  }
+
   /** s: marks the shown day's signal done, or open again. */
   function toggleSignal() {
     try {
@@ -666,8 +699,9 @@ export function createUsman(deps: Deps) {
       cx = text(frame, cx, y, row.start + " ", { fg: isPast && !isSel ? TXT.secondary : isCur || isSel ? TXT.primary : TXT.secondary, bg, bold: isSel })
       // No card number here: the footer shows the selected block's card.
       const tst = isPast ? { ...rowStyle(row, false, bg), fg: row.kind === "lever" ? LEVER : TXT.secondary, bold: false } : rowStyle(row, false, bg, isCur && !overlay)
-      if (outcome(row, data().actual) === "done") cx = text(frame, cx, y, "✓ ", { fg: DONE, bg, bold: true })
-      text(frame, cx, y, truncate(row.title, Math.max(1, x + laneW - cx)), tst)
+      if (row.skipped) cx = text(frame, cx, y, "– ", { fg: TXT.faint, bg, bold: true })
+      else if (outcome(row, data().actual) === "done") cx = text(frame, cx, y, "✓ ", { fg: DONE, bg, bold: true })
+      text(frame, cx, y, truncate(row.title, Math.max(1, x + laneW - cx)), row.skipped ? { fg: TXT.faint, bg } : tst)
       mark(x, y, laneW)
     }
 
@@ -792,11 +826,13 @@ export function createUsman(deps: Deps) {
       text(frame, r.x + 1, y, `${row.start}-${row.end}`, { fg: isPast && !isSel ? TXT.faint : isSel ? TXT.primary : TXT.secondary, bg, bold: isSel })
       const card = row.card ? `#${row.card}` : ""
       // Past blocks: ✓ green when what happened matches (outcome in aw.ts, the rule every view shares), else ✗ red.
+      // A skipped block (x) is a faint – whenever it is: it doesn't count either way.
       const o = outcome(row, data().actual)
-      const verdict = isPast || o === "done" ? o : null
-      if (verdict) text(frame, r.x + 13, y, verdict === "done" ? "✓" : "✗", { fg: verdict === "done" ? DONE : MISSED, bg, bold: true })
+      const verdict = row.skipped ? "skipped" : isPast || o === "done" ? o : null
+      const vColor = verdict === "done" ? DONE : verdict === "skipped" ? TXT.faint : MISSED
+      if (verdict) text(frame, r.x + 13, y, verdict === "done" ? "✓" : verdict === "skipped" ? "–" : "✗", { fg: vColor, bg, bold: true })
       const base = rowStyle(row, isPast, bg, isCur)
-      const style = verdict ? { fg: verdict === "done" ? DONE : MISSED, bg } : isSel && isPast ? { fg: TXT.secondary, bg } : base
+      const style = verdict ? { fg: vColor, bg } : isSel && isPast ? { fg: TXT.secondary, bg } : base
       text(frame, r.x + 16, y, truncate(row.title, r.columns - 16 - 14), style)
       if (row.kind === "lever" && row.lever) text(frame, r.x + r.columns - 12, y, truncate(row.lever, 6), { fg: isPast ? TXT.faint : LEVER, bg })
       if (card) text(frame, r.x + r.columns - card.length, y, card, { fg: TXT.faint, bg })
@@ -1089,7 +1125,7 @@ export function createUsman(deps: Deps) {
       return
     }
     if (status && sx - r.x < w) text(frame, sx, r.y, truncate(status[0], r.x + 1 + w - sx), status[1])
-    let help: [string, string][] = [["↑↓", "select"], ["←→", "day"], ["t", "today"], ["v", st.layout === "list" ? "lanes" : "list"], ["a", st.layout === "actual" ? "plan" : "actual"], ["g", "curve"], ["f", "cards"], ["d", "done"], ["e", "time"], ["s", "signal"], ["r", "refresh"], ["⏎", "open"], ["q", "quit"]]
+    let help: [string, string][] = [["↑↓", "select"], ["←→", "day"], ["t", "today"], ["v", st.layout === "list" ? "lanes" : "list"], ["a", st.layout === "actual" ? "plan" : "actual"], ["g", "curve"], ["f", "cards"], ["d", "done"], ["x", "skip"], ["e", "time"], ["s", "signal"], ["r", "refresh"], ["⏎", "open"], ["q", "quit"]]
     // On a narrow screen the least-needed hints go first; their keys still work.
     const width = () => help.reduce((n, [k, l]) => n + k.length + 1 + l.length + 2, 0)
     for (const k of ["g", "e", "a", "v"]) if (width() > r.columns - 1) help = help.filter((h) => h[0] !== k)
@@ -1185,6 +1221,7 @@ export function createUsman(deps: Deps) {
     else if (ch === "r") refresh()
     else if (ch === "s") toggleSignal()
     else if (ch === "d") toggleDone()
+    else if (ch === "x") toggleSkip()
     else if (ch === "e") {
       if (!rows.length) say("Nothing to change on this day.")
       else startEdit(selected(rows, st.day === now.ymd ? nowPosition(rows, now.min) : { current: -1, gapBefore: -1 }))

@@ -69,8 +69,9 @@ test("compounding: Dec 8 is p = 1.00438; a missed day is x0.99, a full day x1.01
 test("compounding panel shows p and the note; g cycles year, log, month", () => {
   const { app } = setup()
   assert.ok(app.find("COMPOUNDING  1 year"))
-  assert.ok(app.find("p 1.0044  +0.44% since Dec 8"))
-  assert.ok(app.find("Flat for 1 day."))
+  // Dec 8's close (67%), then today so far: two levers over and not marked done.
+  assert.ok(app.find("p 0.9943  -0.57% since Dec 8"))
+  assert.ok(app.find("Down 0.6% this week."))
   app.press("g")
   assert.ok(app.find("1 year, log"))
   app.press("g")
@@ -224,7 +225,8 @@ test("heat map shows the Dec 8 cell; habit streaks count Done, Partly breaks", (
   // Dec 8, 2026 is a Tuesday (row 2) in the current, last column (week 8).
   assert.equal(app.cell(head.x + 4 + 7 * 2, head.y + 2).text, "■")
   assert.equal(app.cell(head.x + 4 + 7 * 2, head.y + 1).text, "·", "Dec 7 has no lever day")
-  assert.ok(app.find("Tue 12-08"))
+  assert.equal(app.cell(head.x + 4 + 7 * 2, head.y + 3).text, "■", "today counts from the plan: Dec 9 has a cell")
+  assert.ok(app.find("Wed 12-09"), "the latest lever day is today's, from the plan")
   const panel = app.screen().map((l) => l.slice(head.x))
   const line = (name: string) => panel.find((l) => l.startsWith(name)) || ""
   assert.match(line("Writing"), /Writing\s+2d \/2/)

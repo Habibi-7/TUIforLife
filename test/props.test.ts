@@ -109,7 +109,7 @@ function day(r: Rand): Day {
   }
   const rows: Row[] = []
   let n = 0
-  const own = (): Partial<Row> => ({ kind: r.pick(KINDS), lever: r.next() < 0.3 ? "Build" : undefined, actual: r.next() < 0.2 ? "went" : undefined, id: `b_${++n}` })
+  const own = (): Partial<Row> => ({ kind: r.pick(KINDS), lever: r.next() < 0.3 ? "Build" : undefined, actual: r.next() < 0.2 ? "went" : undefined, skipped: r.next() < 0.2 || undefined, id: `b_${++n}` })
   for (const ev of events) {
     if (r.next() < 0.5) continue
     // Moved here, at a time of its own or (the calendar caught up) at the calendar's time again.
@@ -158,7 +158,7 @@ test("syncPlan: a block is dropped only when its event left the day; what the pl
         continue
       }
       const a = must(after, `block ${before.id}`)
-      assert.deepEqual([a.kind, a.lever, a.actual], [before.kind, before.lever, before.actual], `${before.id} lost what the plan owns`)
+      assert.deepEqual([a.kind, a.lever, a.actual, a.skipped], [before.kind, before.lever, before.actual, before.skipped], `${before.id} lost what the plan owns`)
       if (a.event === undefined) assert.deepEqual(a, before, `${before.id}, a block of the plan's own, changed`)
     }
   })

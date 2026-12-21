@@ -25,6 +25,8 @@ const session: string[][] = [
   ["plan", "set", "2026-12-09", "--mode", "Play", "--reminder", ""],
   ["plan", "add", "2026-12-10", "--start", "09:00", "--end", "10:30", "--title", "Deep work", "--kind", "lever", "--lever", "Build", "--card", "33"],
   ["plan", "edit", "2026-12-10", "09:00", "--end", "11:00"],
+  ["plan", "edit", "2026-12-09", "11:00", "--skip"],
+  ["score"],
   ["plan", "copy", "2026-12-09", "2026-12-11"],
   ["did", "2026-12-09", "11:00-11:30", "Library shift", "11:30-12:00", "Lunch"],
   ["config", "set", "name", "Sam"],

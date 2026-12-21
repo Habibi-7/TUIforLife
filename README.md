@@ -71,9 +71,9 @@ usman did 11:00-11:30 "Library shift" 11:30-12:00 Lunch   # what actually happen
 usman actual                 # the plan against what happened (ActivityWatch fills the gaps)
 usman aw                     # ActivityWatch's guesses, and unnamed windows
 usman rule add "Usman project" --app Rex --title usman
-usman close today --item "Weekly report=Done" --item "Reading=Partly"
-usman habit log Writing Done
+usman plan edit today 07:00 --skip   # it couldn't happen (gym closed): left out of the score
 usman score
+usman close today --item "Weekly report=Partly"   # optional: overrides the day's lever score
 ```
 
 Add `--json` for one JSON object on stdout. Exit codes: 0 ok, 1 runtime error, 2 bad usage, 3 the data broke a rule (nothing written). Every write is validated and atomic, and the dashboard re-reads changed files within a second. `usman schema --json` describes everything for agents.
@@ -87,7 +87,8 @@ Add `--json` for one JSON object on stdout. Exit codes: 0 ok, 1 runtime error, 2
 | ↑ / ↓ or k / j | Select a block, in time order across lanes (the focused block gets a lighter shade and a bright bar on a dark terminal, a dark shade on a light one) |
 | e / double-click | Change the selected block's time: type `15:30-17:00`, `15:30` (keeps the length), `45m` or `1h30` (keeps the start), or `+15`/`-30` (shifts it), then Enter; Esc cancels. A calendar block keeps the new time here (your calendar isn't changed) until the calendar has it too |
 | Click | Select a block |
-| d | Mark the selected block done (green ✓, saved like `usman did`); `d` again takes it back |
+| d | Mark the selected block done (green ✓, saved like `usman did`); `d` again takes it back. The lever score, habit streaks and curve update at once |
+| x | Skip the selected block (faint –): it couldn't happen for a reason outside the plan, so it doesn't count against the day; `x` again counts it again |
 | s | Mark the day's signal done, or open again |
 | Wheel / PgUp / PgDn | Scroll the lanes through the whole day (they open on 07:00-23:00); moving the selection or the day snaps back |
 | v | Layered calendar or flat list |
@@ -100,7 +101,7 @@ Add `--json` for one JSON object on stdout. Exit codes: 0 ok, 1 runtime error, 2
 
 ## The screen
 
-- **Header:** date, mode (GRIND red, PLAY lavender), clock, today's lever score (`—` until the evening close), and how much of the day has gone: a dotted bar from midnight to midnight, filled up to now with a red edge, and its percentage. Under it, Now and Next, and, when the plan has one, the day's Signal (its limiting factor) with its status: `· open`, green `✓ done` once marked (s, or an agent), red `✗ missed` once the day is over unmarked. The lanes start a row lower. The signal's next action stays in the data for agents but isn't drawn, so the only Next on screen is the next block.
+- **Header:** date, mode (GRIND red, PLAY lavender), clock, today's lever score (its levers marked done so far; `—` before any is over), and how much of the day has gone: a dotted bar from midnight to midnight, filled up to now with a red edge, and its percentage. Under it, Now and Next, and, when the plan has one, the day's Signal (its limiting factor) with its status: `· open`, green `✓ done` once marked (s, or an agent), red `✗ missed` once the day is over unmarked. The lanes start a row lower. The signal's next action stays in the data for agents but isn't drawn, so the only Next on screen is the next block.
 - **Layered calendar:** a time axis with one lane per layer. FIXED (`fixed`), LEVERS (`lever`), HABITS (`habit`), LIFE (`open`, `buffer`), and ACTUAL when any row has `actual`. Empty lanes hide. The grid runs midnight to midnight and opens on 07:00-23:00, at the finest of 10, 15, 20 or 30 minutes a row that fits that window; the rest is a scroll away. A block's first row is `HH:MM Title`; its body is a field of braille dots in its calendar's color, dense on the left and thinning out (red for the current block). Two blocks that would share a row in a lane: the earlier one's tail is trimmed, or the later one is pushed down a row, keeping its real start time. The red now line crosses every lane but never covers text.
 - **Side panel**, top to bottom: the hands of God and Adam from Michelangelo's *Creation of Adam*, Atkinson-dithered in braille dots; COMPOUNDING; LEVERS (8 weeks); HABITS, a heat strip per habit with its current and best streak; then the day's REMINDER at the bottom right (in the footer when the panel isn't showing). Below 120 columns the chart and lever grid sit side by side under the plan. Below 80 columns the app asks for a wider window.
 - **List view (v):** one row per block. Past blocks are green ✓ when what happened matches them: anything you or an agent wrote that names the block (`usman did`, `d`), however short, since finishing early is still done; or ActivityWatch's guesses covering at least half the block. Red ✗ when not; a block marked done early shows ✓ too. Off-computer blocks stay red until someone records them. In the lanes, a done block's title starts with a green ✓.
@@ -111,11 +112,13 @@ Dithering is dot-matrix: braille characters give 2x4 dots a cell with dark gaps 
 
 ## The compounding curve
 
-Every closed day moves a position `p`, starting at 1.0 on the day you start (`usman init` sets it; `usman config set start DATE` changes it):
+Every day moves a position `p`, starting at 1.0 on the day you start (`usman init` sets it; `usman config set start DATE` changes it). Nothing has to be logged: the score comes from the plan and what you marked done (`d`, or `usman did`).
 
-- `lever` = that day's score in `streaks.json`. `habits` = the average result of habits logged that day (Done 1, Partly 0.5, No 0).
-- Day score `s = 0.7 × lever + 0.3 × habits`, or `s = lever` when no habit was logged. No lever entry (a missed close) is `s = 0`.
-- `p = p × (1 + 0.01 × (2s − 1))`: a full day is +1%, a half day is flat, a missed day is −1%. Today counts only once it has an entry.
+- `lever` = the day's `lever` blocks marked done, out of those that count. A skipped block (`x`) doesn't count; today, a block not over yet doesn't count until it's done. ActivityWatch's guesses don't count either: they only suggest.
+- `habits` = each habit planned that day (a block with its card, or a `habit` block with its name): Done 1 if marked done, else 0. A skipped habit doesn't count and doesn't break its streak.
+- Day score `s = 0.7 × lever + 0.3 × habits`, or whichever the day has. A day with neither is missed (`s = 0`), unless everything on it was skipped: then `p` stays where it was.
+- `p = p × (1 + 0.01 × (2s − 1))`: a full day is +1%, a half day is flat, a missed day is −1%.
+- A close (`usman close`) or a habit log (`usman habit log`) for a day overrides what the plan says, e.g. to record Partly. Both are optional.
 
 The chart draws `p` in red against "every day full", `1.01^t`: 37.8× after a year, while the real curve hugs 1.00 for weeks. That's the point (after Peter Kaufman on compounding): dogged, incremental, constant progress over a very long time frame. The log view turns steady 1% into a straight line, with `0.99^t` below it. Under the chart: `p`, its change since the start, and a one-line read of the last 7 days.
 
@@ -172,6 +175,8 @@ usman plan add tomorrow --start 16:00 --end 16:40 --title "Run solo" --kind habi
 Press → in the dashboard to see it. A plan file that breaks a rule is ignored (the footer says why) and the dashboard falls back to the calendar for that day; `usman check` finds it.
 
 ## Streaks file: `streaks.json`
+
+Habits are defined here (`usman habit add NAME --card N`). The days below are only the overrides: a close or a habit log. Every other day is scored from its plan, live, and never written here.
 
 ```json
 {

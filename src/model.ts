@@ -41,6 +41,8 @@ export interface Row {
   event?: string
   /** Its time was changed here, not in the calendar: sync keeps this start and end until the calendar has the same ones. */
   moved?: boolean
+  /** Didn't happen for a reason outside the plan (gym closed, class cancelled): left out of the day's score instead of counting as not done. */
+  skipped?: boolean
   /** Permanent: set when the block is first saved, kept through moves, renames and syncs. */
   id?: string
 }
@@ -65,6 +67,7 @@ export function rowOf<T extends Row>(r: T, p: Partial<Row> = {}): Row {
     actual: "actual" in p ? p.actual : r.actual,
     event: "event" in p ? p.event : r.event,
     moved: "moved" in p ? p.moved : r.moved,
+    skipped: "skipped" in p ? p.skipped : r.skipped,
     id: "id" in p ? p.id : r.id,
   }
   return out
@@ -111,10 +114,14 @@ export interface Habit {
   name: string
   card?: number
   days: { date: string; result: Result }[]
+  /** Days its blocks were all skipped: they neither count nor break a streak. Computed from the plans, never saved. */
+  skips?: string[]
 }
 export interface Streaks {
   levers: { days: LeverDay[] }
   habits: Habit[]
+  /** Days where everything that would count was skipped: p stays where it was. Computed from the plans, never saved. */
+  excused?: string[]
 }
 
 // ---------- time ----------
@@ -265,6 +272,7 @@ export function eventRows(events: CalEvent[], ymd: string): Row[] {
       actual: undefined,
       event: e.id,
       moved: undefined,
+      skipped: undefined,
       id: undefined,
     }
     rows.push(row)
@@ -283,26 +291,36 @@ export interface HabitStats {
   spark: number[]
 }
 
-/** Current and best runs of Done days. Partly or missing breaks a run. An unlogged today doesn't break it yet. */
+/**
+ * Current and best runs of Done days. Partly or missing breaks a run; a skipped day is stepped
+ * over (it neither counts nor breaks it). An unlogged today doesn't break it yet.
+ */
 export function habitStats(h: Habit, today: string, sparkDays: number): HabitStats {
   const by: Record<string, Result> = {}
   for (const d of h.days) by[d.date] = d.result
-  let day = by[today] ? today : addDays(today, -1)
+  const skip = new Set((h.skips ?? []).filter((d) => !by[d]))
+  let day = by[today] || skip.has(today) ? today : addDays(today, -1)
   let current = 0
-  while (by[day] === "Done") {
-    current++
+  while (by[day] === "Done" || skip.has(day)) {
+    if (by[day] === "Done") current++
     day = addDays(day, -1)
   }
   let best = 0
   let run = 0
   let prev = ""
-  for (const date of Object.keys(by).sort()) {
+  for (const date of [...Object.keys(by), ...skip].sort()) {
+    const next = !!prev && addDays(prev, 1) === date
+    if (skip.has(date)) {
+      if (!next) run = 0
+      prev = date
+      continue
+    }
     if (by[date] !== "Done") {
       run = 0
       prev = date
       continue
     }
-    run = prev && addDays(prev, 1) === date && run > 0 ? run + 1 : 1
+    run = next && run > 0 ? run + 1 : 1
     if (run > best) best = run
     prev = date
   }

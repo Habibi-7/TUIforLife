@@ -111,6 +111,10 @@ function isOwnFolder(path: string): boolean {
 }
 
 /** Last-modified times of a day's plan, its actual file and streaks.json, so the dashboard can notice outside edits. */
+/** When any data file was last saved: every save renames into the folder, which changes its time. */
+export function dirStamp(dir: string): number {
+  return existsSync(dir) ? statSync(dir).mtimeMs : 0
+}
 export function stamp(dir: string, ymd: string): string {
   const t = (p: string) => (existsSync(p) ? statSync(p).mtimeMs : 0)
   return `${t(planPath(dir, ymd))}:${t(streaksPath(dir))}:${t(actualPath(dir, ymd))}:${t(rulesPath(dir))}`
@@ -187,7 +191,9 @@ export function checkRow(raw: unknown, where = "row"): Row {
   if (r.moved !== undefined && r.moved !== null && typeof r.moved !== "boolean") throw new DataError(`${where}.moved`, "must be true or false")
   // Only a calendar block can be moved away from its calendar time.
   const moved = r.moved === true && event !== undefined ? true : undefined
-  const row: AllOf<Row> = { start, end, title, kind, cal, lever: text("lever"), card, actual: text("actual"), event, moved, id }
+  if (r.skipped !== undefined && r.skipped !== null && typeof r.skipped !== "boolean") throw new DataError(`${where}.skipped`, "must be true or false")
+  const skipped = r.skipped === true ? true : undefined
+  const row: AllOf<Row> = { start, end, title, kind, cal, lever: text("lever"), card, actual: text("actual"), event, moved, skipped, id }
   return row
 }
 
@@ -458,7 +464,7 @@ export function writePlan(dir: string, plan: PlanFile, change: Change): PlanFile
 
 export function writeStreaks(dir: string, s: Streaks, change: Change): Streaks {
   const checked = checkStreaks(s)
-  const before = quietly(() => readStreaks(dir), { levers: { days: [] }, habits: [] } as Streaks)
+  const before = quietly(() => readStreaks(dir), checkStreaks({}))
   writeJson(streaksPath(dir), checked)
   record(dir, "streaks", today(), change, diffStreaks(before, checked))
   return checked

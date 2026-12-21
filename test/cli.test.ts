@@ -42,7 +42,8 @@ test("now and day report the plan in JSON", () => {
   assert.equal(now.json.ok, true)
   assert.equal(now.json.current.title, "Calculus exam prep")
   assert.equal(now.json.next.start, "14:30")
-  assert.equal(now.json.p, 1.00438)
+  // Dec 8 closed at 67%; today at 13:30 counts its two levers already over, neither marked done.
+  assert.equal(now.json.p, 0.994336)
   const day = cli(d, ["day", "2026-12-09"])
   assert.equal(day.json.rows.length, 17)
   assert.equal(day.json.rows[0].state, "past")
@@ -710,7 +711,7 @@ test("log: the first saved plan is kept; HEY syncs log as sync and keep ids; das
 
 test("rowOf and planOf copy every field in file order; a patch replaces, and undefined clears", () => {
   const r: Row = { start: "09:00", end: "10:00", title: "Deep work", kind: "lever", lever: "Build", card: 33, event: "hey:1", moved: true, id: "b_abc" }
-  const ROW_ORDER = ["start", "end", "title", "kind", "cal", "lever", "card", "actual", "event", "moved", "id"]
+  const ROW_ORDER = ["start", "end", "title", "kind", "cal", "lever", "card", "actual", "event", "moved", "skipped", "id"]
   const same = rowOf(r)
   assert.notEqual(same, r, "a new object")
   assert.deepEqual(Object.keys(same), ROW_ORDER)

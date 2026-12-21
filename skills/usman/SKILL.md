@@ -1,6 +1,6 @@
 ---
 name: usman
-description: Read and change the person's daily plan, lever closes, habit streaks and compounding score through the usman CLI. Use when they ask what's on now or next, what a day looks like, to plan or replan a day, to move, add or remove a block, to log the evening close, to log a habit, or how their compounding p is doing.
+description: Read and change the person's daily plan, what got done, habit streaks and compounding score through the usman CLI. Use when they ask what's on now or next, what a day looks like, to plan or replan a day, to move, add, skip or remove a block, to mark something done, or how their compounding p is doing.
 ---
 
 # usman
@@ -59,8 +59,9 @@ usman rule add "Usman project" --app Rex --title usman --json   # name windows (
 usman rules --json
 usman rule rm 2 --json
 
-usman close today --item "Weekly report=Done" --item "Reading=Partly" --json
-usman habit log Writing Done --json                # today unless --date
+usman plan edit today 07:00 --skip --why "Gym closed" --by you --json   # couldn't happen: left out of the score
+usman close today --item "Weekly report=Partly" --json   # optional: overrides the day's lever score
+usman habit log Writing Partly --json              # optional: overrides the habit's day (today unless --date)
 usman score --json                                 # p over time
 usman check --json                                 # validate every file
 ```
@@ -91,12 +92,13 @@ Name things as activities ("Reading on X", "Usman project", "Email"), not sites 
 
 ## Data
 
-- **Block:** `start`, `end`, `title`, `kind` (`fixed`, `lever`, `habit`, `open`, `buffer`; it picks the dashboard lane), and optionally `cal` (the calendar's name), `lever`, `card` (a card or task number; links through `cardsUrl`), `actual`, `event` (the calendar event it mirrors, `hey:<id>` or `ics:<calendar>:<uid>@<start>`; set by sync), `moved` (true when its time was changed here and the calendar still has another) and `id` (permanent, `b_...`).
+- **Block:** `start`, `end`, `title`, `kind` (`fixed`, `lever`, `habit`, `open`, `buffer`; it picks the dashboard lane), and optionally `cal` (the calendar's name), `lever`, `card` (a card or task number; links through `cardsUrl`), `actual`, `skipped` (true when it couldn't happen for a reason outside the plan: left out of the score), `event` (the calendar event it mirrors, `hey:<id>` or `ics:<calendar>:<uid>@<start>`; set by sync), `moved` (true when its time was changed here and the calendar still has another) and `id` (permanent, `b_...`).
 - **What happened:** kept apart from the plan in `actual-YYYY-MM-DD.json`, entries of `start`, `end`, `title`, `source` (`you`, `agent`, or `aw` for an ActivityWatch guess). Entries never overlap: a newer one replaces the overlapped part of older ones. When the person tells you what they did instead of the plan, record it with `usman did`, not `plan edit`: the plan stays the plan. The person can also press `d` on a block in the dashboard: that writes the same kind of entry (`source: "you"`) over the block's span, and the list view turns it green ✓. A past block counts as done when you or the person wrote an entry that matches it (any length: finishing early is done), or when ActivityWatch's matching guesses cover at least half of it. Where nobody wrote anything, ActivityWatch's guesses fill in (`source: "aw"`), named by the rules in `rules.json`, else by site (browser), session or folder (terminal) or app, and after the planned block they overlap when their windows mention it; anything written with `usman did` beats them. To label them better, see Labeling what happened. Window titles the person marked private (`config.private.patterns`) show only as their private label: don't try to recover them.
 - **Day:** `mode` (`Grind` or `Play`), optional `reminder`, optional `signal` (today's limiting factor) and `next` (the one action that removes it), `rows`. `day --json` returns `signal`/`next`/`signalStatus`; `now --json` returns `signal`/`signalStatus`/`nextAction` (`next` there is the next block); `null` when unset. `signalStatus` is `open` until marked done, `done` after, `missed` for an earlier day never marked. When the person says they dealt with the signal, mark it done. A new signal text starts open.
-- **Streaks:** `streaks.json` holds the lever closes (`levers.days`: date, score 0..1, items with `Done`, `Partly` or `No`) and the habits (name, card, days).
+- **Score, without logging:** a day's lever score is its `lever` blocks marked done out of those that count (skipped ones and, today, ones not over yet don't); a habit is Done on a day when a block with its card (or a `habit` block with its name) is marked done. So when the person did something, mark it done (`usman did`); when it couldn't happen for a reason outside their control, skip it (`plan edit --skip`), not remove it. ActivityWatch's guesses don't count toward the score.
+- **Streaks:** `streaks.json` holds the habits (name, card) and only the overrides: closes (`levers.days`: date, score 0..1, items `Done`, `Partly` or `No`) and habit logs. Both are optional; use them when the person wants a Partly or to correct a day.
 - **Setup:** `config.json` (`usman config --json`): time zone, `start`, calendars, `cardsUrl`, an optional Fizzy board, private window patterns. Change it only with `usman init`, `usman config set`, `usman calendar add/rm`: it can hold secret links.
-- **p:** starts at 1.0 on the configured `start` day. Each day multiplies it by `1 + 0.01 × (2s − 1)`, with `s = 0.7 × lever score + 0.3 × habit average`. A day with no close counts as `s = 0`, so remind the person to close each evening.
+- **p:** starts at 1.0 on the configured `start` day. Each day multiplies it by `1 + 0.01 × (2s − 1)`, with `s = 0.7 × lever score + 0.3 × habit average` (or whichever the day has). A day with nothing planned counts as `s = 0`; a day where everything was skipped leaves p as it was.
 
 The calendar owns the times and titles of blocks that came from it: each sync (`usman sync`, or the dashboard every 5 minutes) rewrites the plan to match and keeps each block's lever, kind, card and actual by its `event` id. Don't `plan edit` the title of a block with an `event`; the next sync undoes it. Its time you can change: the block gets `moved: true` and sync keeps the new time until the calendar has the same one (then the mark goes). usman doesn't touch the calendar, so `moved` means the calendar still has the old time; update the event there yourself if the person wants their calendar kept in step. `--clear moved` hands it back to the calendar's time. The CLI never writes to a calendar or card board.
 

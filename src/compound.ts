@@ -30,26 +30,32 @@ export interface Point {
   missed: boolean
 }
 
-/** A day's score: 0.7 lever + 0.3 habits when any habit was logged, else the lever score. No lever entry is 0. */
+/**
+ * A day's score: 0.7 lever + 0.3 habits when it has both, else whichever it has. A day with
+ * neither is missed (0), unless everything on it was skipped: then it's 0.5, which leaves p as it was.
+ */
 export function dayScore(streaks: Streaks, date: string): { s: number; missed: boolean } {
   const lever = streaks.levers.days.find((d) => d.date === date)
-  if (!lever) return { s: 0, missed: true }
   const results: number[] = []
   for (const h of streaks.habits) {
     const e = h.days.find((d) => d.date === date)
     if (e) results.push(scoreOf(e.result))
   }
-  const s = results.length ? 0.7 * lever.score + 0.3 * (results.reduce((a, v) => a + v, 0) / results.length) : lever.score
-  return { s, missed: false }
+  const habits = results.length ? results.reduce((a, v) => a + v, 0) / results.length : null
+  if (lever && habits !== null) return { s: 0.7 * lever.score + 0.3 * habits, missed: false }
+  if (lever) return { s: lever.score, missed: false }
+  if (habits !== null) return { s: habits, missed: false }
+  if (streaks.excused?.includes(date)) return { s: 0.5, missed: false }
+  return { s: 0, missed: true }
 }
 
-/** p for each day from the start to yesterday, plus today if today has a lever entry. */
+/** p for each day from the start to yesterday, plus today once anything on it counts. */
 export function compound(streaks: Streaks, today: string): Point[] {
   const pts: Point[] = []
   let p = 1
   let t = 1
   for (let d = gameStart(streaks, today); d <= today; d = addDays(d, 1), t++) {
-    if (d === today && !streaks.levers.days.some((x) => x.date === today)) break
+    if (d === today && dayScore(streaks, d).missed) break
     const { s, missed } = dayScore(streaks, d)
     p = p * (1 + 0.01 * (2 * s - 1))
     pts.push({ date: d, t, s, p, missed })

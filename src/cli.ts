@@ -10,6 +10,7 @@ import { compound, curveNote, dayScore, gameStart } from "./compound.ts"
 import { addDays, type Cal, cardUrl, dayProgress, eventRows, habitStats, hm, longDate, nowPosition, type Kind, signalStatus, type Result, type Row, rowOf, type Streaks, toMin, type Wall } from "./model.ts"
 import { type AwDay, awStretches, cleanTitle, labelOf } from "./aw.ts"
 import { by, type Change, describe, readLog } from "./log.ts"
+import { scored } from "./score.ts"
 import { type Fetched, loadCache, mergeEvents, saveCache } from "./sources.ts"
 import { type Actual, carve, checkActual, checkPlan, checkRow, checkRule, DataError, findRow, isDate, KINDS, MODES, newPlan, planDates, planOf, type PlanFile, privateDir, readActual, readPlan, readRules, readStreaks, RESULTS, scoreItems, type Source, SOURCES, syncPlanFile, writeActual, writePlan, writeRules, writeStreaks } from "./store.ts"
 
@@ -40,7 +41,7 @@ interface Args {
   flags: Record<string, string[]>
 }
 
-const BOOL_FLAGS = ["json", "force", "help", "first", "all", "offline"]
+const BOOL_FLAGS = ["json", "force", "help", "first", "all", "offline", "skip"]
 
 function parse(argv: string[]): Args {
   const a: Args = { pos: [], flags: {} }
@@ -108,6 +109,7 @@ interface DayRow {
   actual: string | undefined
   event: string | undefined
   moved: boolean | undefined
+  skipped: boolean | undefined
   id: string | undefined
   minutes: number
   url: string | undefined
@@ -144,6 +146,7 @@ function dayView(io: Io, ymd: string) {
         actual: r.actual,
         event: r.event,
         moved: r.moved,
+        skipped: r.skipped,
         id: r.id,
         minutes: toMin(r.end) - toMin(r.start),
         url: r.card ? cardUrl(r.card) : undefined,
@@ -165,6 +168,9 @@ function scoreView(s: Streaks, now: Wall) {
     days: pts.map((q) => ({ date: q.date, score: Math.round(q.s * 1000) / 1000, p: Math.round(q.p * 1e6) / 1e6, missed: q.missed })),
   }
 }
+
+/** The streaks with every day's plan scored in (src/score.ts): what the dashboard shows. */
+const shownStreaks = (io: Io, s: Streaks, now: Wall): Streaks => scored(io.dataDir, s, now, loadCache(io.dataDir).calendar.events)
 
 const asRow = (r: DayRow): Row => rowOf(r)
 
@@ -463,7 +469,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       const d = dayView(io, now.ymd)
       const cur = d.rows.find((r) => r.state === "current") ?? null
       const next = d.rows.find((r) => toMin(r.start) > now.min) ?? null
-      const sc = scoreView(readStreaks(io.dataDir), now)
+      const sc = scoreView(shownStreaks(io, readStreaks(io.dataDir), now), now)
       const text = [
         `${d.label}  ${hm(now.min)}  ${d.mode ?? ""}`.trim(),
         cur ? `Now   ${cur.title}  ${cur.start}-${cur.end}  ${toMin(cur.end) - now.min}m left` : "Now   free",
@@ -638,8 +644,8 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       }),
   },
   "plan edit": {
-    usage: "usman plan edit DATE START|#N [--start ..] [--end ..] [--title ..] [--kind ..] [--lever ..] [--card ..] [--cal ..] [--actual ..] [--clear FIELD]",
-    summary: "Change one block, found by its start time or #position. --clear removes lever, card, cal or actual; --clear moved hands a moved calendar block back to the calendar's time. A new time on a calendar block is kept here (moved: true) until the calendar has the same time.",
+    usage: "usman plan edit DATE START|#N [--start ..] [--end ..] [--title ..] [--kind ..] [--lever ..] [--card ..] [--cal ..] [--actual ..] [--skip] [--clear FIELD]",
+    summary: "Change one block, found by its start time or #position. --skip leaves it out of the day's score (it couldn't happen: gym closed, class cancelled); --clear skipped counts it again. --clear removes lever, card, cal or actual; --clear moved hands a moved calendar block back to the calendar's time. A new time on a calendar block is kept here (moved: true) until the calendar has the same time.",
     run: (a, io) => {
       const key = a.pos[1]
       if (!key) throw new UsageError("which block? Give its start time (13:20) or position (#3)")
@@ -649,8 +655,9 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
         const was = p.rows[i]
         // A calendar block's new time is kept here (moved) until the calendar has it too.
         if (was.event !== undefined && (merged.start !== was.start || merged.end !== was.end)) merged.moved = true
+        if (has(a, "skip")) merged.skipped = true
         for (const f of a.flags.clear || []) {
-          if (!["lever", "card", "cal", "actual", "moved"].includes(f)) throw new UsageError(`--clear takes lever, card, cal, actual or moved, not ${f}`)
+          if (!["lever", "card", "cal", "actual", "moved", "skipped"].includes(f)) throw new UsageError(`--clear takes lever, card, cal, actual, moved or skipped, not ${f}`)
           delete merged[f]
         }
         p.rows[i] = checkRow(merged)
@@ -710,7 +717,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       const src = readPlan(io.dataDir, from)
       if (!src) throw new DataError("plan", `there is no plan for ${from}`)
       if (readPlan(io.dataDir, to) && !has(a, "force")) throw new DataError("plan", `${to} already has a plan; add --force to replace it`)
-      const rows = src.rows.map((r) => rowOf(r, { actual: undefined, event: undefined, moved: undefined, id: undefined }))
+      const rows = src.rows.map((r) => rowOf(r, { actual: undefined, event: undefined, moved: undefined, skipped: undefined, id: undefined }))
       const saved = writePlan(io.dataDir, planOf(src, { date: to, rows, signalDone: undefined }), changeOf(a))
       return { data: { date: to, from, plan: saved }, text: `Copied ${rows.length} blocks from ${from} to ${to}.` }
     },
@@ -734,7 +741,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
   },
   close: {
     usage: 'usman close [DATE] --item "NAME=Done|Partly|No" ... [--score 0..1]',
-    summary: "Log the evening close: how each lever went. The score defaults to the items' average. Replaces that day's close.",
+    summary: "Optional. A day's lever score comes from its lever blocks marked done (skipped ones left out); a close overrides it, e.g. to record Partly. The score defaults to the items' average. Replaces that day's close.",
     run: (a, io) => {
       const ymd = day(a.pos[0], io.clock())
       const items = (a.flags.item || []).map((s) => {
@@ -748,8 +755,10 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       const s = readStreaks(io.dataDir)
       s.levers.days = s.levers.days.filter((d) => d.date !== ymd).concat([{ date: ymd, score, items }])
       const saved = writeStreaks(io.dataDir, s, changeOf(a))
-      const sc = scoreView(saved, { ...io.clock(), ymd: io.clock().ymd < ymd ? ymd : io.clock().ymd })
-      const ds = dayScore(saved, ymd)
+      const at = { ...io.clock(), ymd: io.clock().ymd < ymd ? ymd : io.clock().ymd }
+      const shown = shownStreaks(io, saved, at)
+      const sc = scoreView(shown, at)
+      const ds = dayScore(shown, ymd)
       return {
         data: { date: ymd, score, items, dayScore: Math.round(ds.s * 1000) / 1000, p: sc.p },
         text: `Closed ${ymd}: levers ${Math.round(score * 100)}%, day score ${ds.s.toFixed(3)}. p is now ${sc.p.toFixed(4)}.`,
@@ -760,8 +769,8 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
     usage: "usman habits",
     summary: "Each habit with its current and best streak and recent days.",
     run: (_a, io) => {
-      const s = readStreaks(io.dataDir)
       const now = io.clock()
+      const s = shownStreaks(io, readStreaks(io.dataDir), now)
       const list = s.habits.map((h) => {
         const st = habitStats(h, now.ymd, 14)
         return { name: h.name, card: h.card ?? null, current: st.current, best: st.best, last: h.days.slice(-14) }
@@ -771,7 +780,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
   },
   "habit log": {
     usage: "usman habit log NAME Done|Partly|No [--date DATE]",
-    summary: "Log a habit for a day (today by default). Replaces that day's entry.",
+    summary: "Optional. A habit is Done on a day when a block for it (same card, or a habit block of the same name) is marked done; a log overrides that day. Replaces that day's entry.",
     run: (a, io) => {
       const [name, res] = a.pos
       if (!name || !res) throw new UsageError("usage: usman habit log NAME Done|Partly|No")
@@ -817,7 +826,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
     usage: "usman score",
     summary: "The compounding position p, day by day, and its one-line read.",
     run: (_a, io) => {
-      const sc = scoreView(readStreaks(io.dataDir), io.clock())
+      const sc = scoreView(shownStreaks(io, readStreaks(io.dataDir), io.clock()), io.clock())
       const text = [`p ${sc.p.toFixed(4)}  ${sc.changePct >= 0 ? "+" : ""}${sc.changePct.toFixed(2)}% since ${sc.gameStart}`, sc.note, ...sc.days.map((d) => `${d.date}  s ${d.score.toFixed(3)}  p ${d.p.toFixed(4)}${d.missed ? "  missed" : ""}`)].join("\n")
       return { data: sc, text }
     },
@@ -883,6 +892,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           id: "permanent block id, set by usman (b_...)",
           event: "the calendar event it mirrors, set by sync: hey:<id> or ics:<calendar>:<uid>@<start>",
           moved: "true when its time was changed here and the calendar still has another: sync keeps this time until the calendar matches, then drops the mark",
+          skipped: "true when it couldn't happen for a reason outside the plan: left out of the day's score (plan edit --skip, or x on the dashboard)",
         },
         config: {
           file: "<usman where>/config.json, readable only by you (0600). Change it with usman init, usman config set, usman calendar add/rm",

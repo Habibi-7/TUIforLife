@@ -5,7 +5,7 @@
 // events from it rebuilds every version the day went through.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { hm, type Row, rowOf, zoned } from "./model.ts"
+import { hm, type Row, rowOf, type Streaks, zoned } from "./model.ts"
 import type { PlanFile } from "./store.ts"
 
 export type Who = "you" | "agent" | "sync"
@@ -117,10 +117,7 @@ export function diffEntries<T extends { start: string }>(before: T[], after: T[]
 }
 
 /** Lever closes by date, habits by name (a habit's whole record, days included). */
-export function diffStreaks<L extends { date: string }, H extends { name: string }>(
-  before: { levers: { days: L[] }; habits: H[] },
-  after: { levers: { days: L[] }; habits: H[] },
-): Diff[] {
+export function diffStreaks(before: Streaks, after: Streaks): Diff[] {
   return keyed("lever-day", before.levers.days, after.levers.days, (d) => d.date).concat(keyed("habit", before.habits, after.habits, (h) => h.name))
 }
 
@@ -195,7 +192,7 @@ export function describe(d: Diff): string {
     const parts: string[] = []
     if (a.start !== b.start || a.end !== b.end) parts.push(`moved ${a.start}-${a.end} → ${b.start}-${b.end}`)
     if (a.title !== b.title) parts.push(`renamed "${a.title}" → "${b.title}"`)
-    const other = (["kind", "cal", "lever", "card", "actual", "event", "moved"] as const).filter((k) => a[k] !== b[k])
+    const other = (["kind", "cal", "lever", "card", "actual", "event", "moved", "skipped"] as const).filter((k) => a[k] !== b[k])
     if (other.length) parts.push(`changed ${other.join(", ")}`)
     return `${b.title}: ${parts.join(", ") || "changed"}`
   }
