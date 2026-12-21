@@ -305,3 +305,20 @@ test("focus shows on dark and light terminals: lighter shade + bright bar on dar
     assert.equal(app.cell(row.x, row.y).bg, bg)
   }
 })
+
+test("actual view: what you wrote is drawn over a guess that starts on the same screen row", () => {
+  const dir = dataDir()
+  // Nothing is planned before 08:00, so both land in the last lane. At 140x60 a row is 20 minutes:
+  // 06:20-06:38 and the guess from 06:38 both start on the 06:20 row.
+  writeFileSync(join(dir, "actual-2026-12-09.json"), JSON.stringify({ date: "2026-12-09", entries: [
+    { start: "06:20", end: "06:38", title: "Mine", source: "you" },
+    { start: "06:38", end: "06:47", title: "Guess", source: "aw" },
+  ] }))
+  const usman = createUsman({ dataDir: dir, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const app = createTestApp({ columns: 140, rows: 60, view: usman.view, keys: usman.keys })
+  app.press("a")
+  for (let i = 0; i < 10; i++) app.press("pageup")
+  must(app.find("06:00"), "the 06:00 row on screen")
+  // A written entry has a solid ┃ edge, a guess a dashed ╏; the lane is narrow, so the title is cut.
+  assert.ok(app.find("┃ + M"), "your entry is hidden under the guess")
+})

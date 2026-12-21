@@ -761,7 +761,10 @@ export function createUsman(deps: Deps) {
     visible: (y: number) => boolean,
     mark: (x: number, y: number, len: number) => void,
   ) {
-    for (const { e, lane, planned } of real) {
+    // Guesses first, so what you or an agent wrote is drawn over them where two stretches share a
+    // screen row (at 20 or 30 minutes a row, 23:20-23:38 and a guess from 23:38 start on the same one).
+    const ordered = [...real.filter((x) => x.e.source === "aw"), ...real.filter((x) => x.e.source !== "aw")]
+    for (const { e, lane, planned } of ordered) {
       const a = toMin(e.start)
       const b = toMin(e.end)
       const off = Math.min(ACT_OFF, Math.max(5, Math.floor(widths[lane] * 0.45)))
