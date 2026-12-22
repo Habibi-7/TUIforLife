@@ -80,7 +80,8 @@ Add `--json` for one JSON object on stdout. Exit codes: 0 ok, 1 runtime error, 2
 | Key | Does |
 | --- | --- |
 | n / double-click an empty spot | New block. Known names complete themselves (→ takes the suggestion) and bring their lane and length |
-| e / Enter / double-click a block | Change its title, time or lane. Times: `15:30-17:00`, `15:30` (keeps the length), `45m` or `1h30` (keeps the start), `+15`/`-30` (shifts it) |
+| e / Enter / double-click a block | Change its title, time or lane. |
+| In a time | ← → pick the hour or minute, ↑ ↓ change it (minutes by 5), digits overwrite it, `n` is now. On a new block the end follows the start until you set it. `45m`, `1h30` and `+15` work too. Tab goes to the next line |
 | , / . and - / = | 15 minutes earlier / later; 15 minutes shorter / longer |
 | 1 2 3 4 | Put it in Fixed, Lever, Habit or Life. usman remembers the lane for that name |
 | D / Delete | Take it off the day. A calendar event stays in your calendar and doesn't come back here |

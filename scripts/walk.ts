@@ -27,6 +27,7 @@ const WALKS: string[][] = [
   ["up", "l", "tab", "left", "left", "enter", "a", "a", "down", "l", "up", "=", "enter", "a"],
   ["c", "n", "=Too tired", "enter", "u", "y", "u", "x", "enter", "space", "l", "enter", "c", "escape", "a"],
   ["up", "d", "a", "d", "a", ".", ",", "=", "-", "1", "2", "3", "4", "D", "u", "u", "u", "u", "u"],
+  ["up", "l", "right", "=50", "up", "left", "down", "home", "up", "up", "end", "=n", "tab", "tab", "tab", "tab", "=9:05-10:15", "enter", "l", "=45m", "backspace", "=m", "enter", "n", "=Call", "tab", "=17:00", "down", "up", "enter"],
   ["m", "=Exam prep slips", "tab", "=Water the plants", "tab", "right", "enter", "s", "s", "a"],
   ["?", "escape", "g", "g", "g", "g", "f", "f", "v", "up", "up", "up", "down", "pagedown", "pageup", "v", "o", "r"],
   ["left", "c", "a", "v", "left", "n", "=Read", "right", "enter", "right", "right", "a", "n", "=Tomorrow", "enter", "e", "=+15", "enter", "d", "t"],

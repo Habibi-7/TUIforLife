@@ -35,7 +35,7 @@ import {
 import { type Cache, type Fetched, loadCache, mergeEvents, saveCache } from "./sources.ts"
 import { calendarSetups, type Config, configSources, defaultConfig } from "./config.ts"
 import type { AwDay } from "./aw.ts"
-import { choiceField, type Choice, complete, type Form, formKey, textField, valueOf } from "./form.ts"
+import { choiceField, type Choice, complete, type Form, formKey, setTime, textField, timeField, valueOf } from "./form.ts"
 import { AWAY, blockOf, counts, type Verdict } from "./happened.ts"
 import { by } from "./log.ts"
 import { type History, history, saveSeen, verdictsOf } from "./score.ts"
@@ -731,7 +731,7 @@ export function createUsman(deps: Deps) {
   }
 
   // ---------- the form: n new, e edit, l log ----------
-  const TIMES = "17:00-18:00, 17:00, 45m, +15, 16:20-now"
+  const TIMES = "↑↓ change  ←→ part  or type 45m, +15, now"
   /** n (or a double-click on an empty spot): a new block, in the next free half hour unless a time was clicked. */
   function openNew(at: number | null = null, kind: Kind = "lever") {
     const now = deps.clock()
@@ -740,13 +740,13 @@ export function createUsman(deps: Deps) {
     if (at === null) for (const r of rows) if (toMin(r.start) < from + 30 && toMin(r.end) > from) from = toMin(r.end)
     from = Math.min(from, 1409)
     st.names = [...known(deps.dataDir, addDays(st.day, 1)).values()].map((k) => k.title)
-    st.form = { what: "new", title: "New block", day: st.day, block: "", at: 0, error: "", fields: [textField("What", "", "→ takes the suggestion"), textField("When", `${hm(from)}-${hm(from + 30)}`, TIMES), choiceField("Lane", LANES, kind, "←→ to change"), textField("Why", "", "optional")] }
+    st.form = { what: "new", title: "New block", day: st.day, block: "", at: 0, error: "", fields: [textField("What", "", "→ takes the suggestion"), timeField("When", hm(from), hm(from + 30), true, TIMES), choiceField("Lane", LANES, kind, "←→ to change"), textField("Why", "", "optional")] }
   }
   /** e, Enter or a double-click: the focused block's title, time and lane. */
   function openEdit(row: Row) {
     st.names = []
     const lanes = row.kind === "buffer" ? [...LANES, { value: "buffer", label: "Buffer" }] : LANES
-    st.form = { what: "edit", title: `Change ${row.title}`, day: st.day, block: blockKey(row), at: 1, error: "", fields: [textField("What", row.title, ""), textField("When", `${row.start}-${row.end}`, TIMES), choiceField("Lane", lanes, row.kind, "←→ to change"), textField("Why", row.why ?? "", "optional")] }
+    st.form = { what: "edit", title: `Change ${row.title}`, day: st.day, block: blockKey(row), at: 1, error: "", fields: [textField("What", row.title, ""), timeField("When", row.start, row.end, false, TIMES), choiceField("Lane", lanes, row.kind, "←→ to change"), textField("Why", row.why ?? "", "optional")] }
   }
   /** l: what really happened. On a block it starts as that block; the last field ties it to another, or to none. */
   function openLog(row: Row | null) {
@@ -758,7 +758,7 @@ export function createUsman(deps: Deps) {
     if (v && v.state === "done" && v.start) when = { start: v.start, end: v.end }
     st.names = [...known(deps.dataDir, addDays(st.day, 1)).values()].map((k) => k.title)
     const blocks: Choice[] = [{ value: "none", label: "nothing planned" }, ...rows.map((r) => ({ value: blockKey(r), label: `${r.start} ${r.title}` }))]
-    st.form = { what: "log", title: "What really happened", day: st.day, block: row ? blockKey(row) : "none", at: 1, error: "", fields: [textField("What", row ? row.title : "", "empty clears that time"), textField("When", `${when.start}-${when.end}`, TIMES), choiceField("Counts for", blocks, row ? blockKey(row) : "none", "←→ to change"), textField("Why", (row ? logged(row)[0]?.why : "") ?? "", "optional")] }
+    st.form = { what: "log", title: "What really happened", day: st.day, block: row ? blockKey(row) : "none", at: 1, error: "", fields: [textField("What", row ? row.title : "", "empty clears that time"), timeField("When", when.start, when.end, false, TIMES), choiceField("Counts for", blocks, row ? blockKey(row) : "none", "←→ to change"), textField("Why", (row ? logged(row)[0]?.why : "") ?? "", "optional")] }
   }
   /** What you or an agent logged for a block. */
   const logged = (row: Row): Actual[] => written().filter(mine(blockKey(row), row))
@@ -881,7 +881,7 @@ export function createUsman(deps: Deps) {
     const [what, , last] = f.fields
     const titleBefore = what.text
     const pickBefore = last ? last.pick : 0
-    const did = formKey(f, key, st.names)
+    const did = formKey(f, key, st.names, deps.clock().min)
     if (did === "cancel") st.form = null
     else if (did === "save") saveForm()
     else if (f.what === "new" && what.text !== titleBefore) {
@@ -891,7 +891,7 @@ export function createUsman(deps: Deps) {
         if (f.fields[1].fresh && k.minutes >= 5) {
           const end = hm(Math.min(1439, toMin(st.formSpan[0]) + k.minutes))
           st.formSpan = [st.formSpan[0], end]
-          f.fields[1].text = `${st.formSpan[0]}-${end}`
+          setTime(f.fields[1], st.formSpan[0], end)
         }
       }
     } else if (f.what === "log" && last.pick !== pickBefore && (what.fresh || !what.text)) {
@@ -1532,7 +1532,7 @@ export function createUsman(deps: Deps) {
     }
     let help: [string, string][] = [["↑↓", "select"], ["←→", "day"], ["n", "new"], ["e", "edit"], ["d", "done"], ["l", "log"], ["c", "confirm"], ["x", "skip"], ["D", "delete"], ["u", "undo"], ["1-4", "lane"], ["a", st.layout === "actual" ? "plan" : "actual"], ["?", "all keys"], ["q", "quit"]]
     const row = focused()
-    if (st.form) help = st.form.what === "why" ? [["⏎", "save, or leave it empty"]] : [["⏎", "save"], ["tab", "next field"], ["←→", "change"], ["esc", "cancel"]]
+    if (st.form) help = st.form.what === "why" ? [["⏎", "save, or leave it empty"]] : st.form.fields[st.form.at].time ? [["↑↓", "change"], ["←→", "hour, minute"], ["0-9", "type it"], ["n", "now"], ["tab", "next field"], ["⏎", "save"], ["esc", "cancel"]] : [["⏎", "save"], ["tab", "next field"], ["←→", "change"], ["esc", "cancel"]]
     else if (st.asking && row) {
       // The question takes the footer: what's asked, and where you were then.
       const v = verdictsFor(st.day)[p.rows.indexOf(row)]
@@ -1582,6 +1582,13 @@ export function createUsman(deps: Deps) {
       let end: number
       if (x.choices.length) end = text(frame, vx, y, on ? `◂ ${truncate(x.choices[x.pick].label, room - 6)} ▸` : truncate(x.choices[x.pick].label, room), { fg: TXT.primary, bg, bold: on })
       else {
+        if (x.time) {
+          // A time, with the part the keys change lit.
+          text(frame, vx, y, x.text, { fg: TXT.primary, bg, bold: on })
+          if (on) text(frame, vx + x.time.part * 3, y, x.text.slice(x.time.part * 3, x.time.part * 3 + 2), { fg: BOX_BG, bg: LAV, bold: true })
+          if (on) text(frame, r.x + r.columns - x.hint.length, y, x.hint, { fg: TXT.faint, bg })
+          return
+        }
         // Untouched text is lit: typing replaces it.
         const shown = x.text.length > room - 2 ? "…" + x.text.slice(-(room - 3)) : x.text
         end = text(frame, vx, y, shown, on && x.fresh && shown ? { fg: TXT.primary, bg: SEL_BG_DARK, bold: true } : { fg: TXT.primary, bg, bold: on })

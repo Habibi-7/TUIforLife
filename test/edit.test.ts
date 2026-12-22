@@ -95,7 +95,7 @@ test("dashboard: e opens the form on its time, Enter saves, Esc cancels; a doubl
     app.press("up")
     app.press("e")
   }
-  assert.ok(app.find("10:00-10:50▏"), "the form opens on the block's time")
+  assert.ok(app.find("10:00-10:50  "), "the form opens on the block's time")
   app.type("+30")
   app.press("enter")
   assert.equal(biology().start, "10:30")
