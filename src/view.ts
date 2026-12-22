@@ -1,12 +1,12 @@
 // The usman screen: header, layered calendar (or a flat list), side panel, footer.
 // createUsman returns the view and key handler; app.ts runs them, the test drives them headlessly.
 // The look: neutral text on the terminal's own background, one gold accent for levers, and
-// texture from ordered dithering (src/dither.ts) instead of filled backgrounds.
-import { type Color, drawSparkline, type Frame, type Key, type Rect, split, type StyleInput, text, truncate } from "tui"
+// texture from ordered dithering (src/pixels.ts) instead of filled backgrounds.
+import { type Color, type Frame, type Key, type Rect, split, type StyleInput, text, truncate } from "tui"
 import { join } from "node:path"
 import { compound, curveNote, gameStart, ideal } from "./compound.ts"
 import { type ArtStyle, bayer, brailleArt, dot as putDot, dotField, drawDots, loadPpm, makeDots, type Picture } from "./pixels.ts"
-import { type DayGrid, laneOf, type LaneId, layDay, type Placed, rowAt, VIEW_FROM } from "./lanes.ts"
+import { type DayGrid, type LaneId, layDay, type Placed, rowAt, VIEW_FROM } from "./lanes.ts"
 import {
   addDays,
   blockKey,
@@ -24,6 +24,7 @@ import {
   parseTimeEdit,
   rowOf,
   type Plan,
+  shortDate,
   signalStatus,
   type Row,
   type Streaks,
@@ -41,7 +42,7 @@ import { by } from "./log.ts"
 import { type History, history, saveSeen, verdictsOf } from "./score.ts"
 import { type Actual, carve, checkActual, checkRow, dirStamp, entryOf, known, loadPlan, newPlan, planOf, type PlanFile, readActual, readPlan, readSeen, readStreaks, stamp, syncPlanFile, writeActual, writePlan } from "./store.ts"
 
-export interface Deps {
+interface Deps {
   dataDir: string
   clock: () => Wall
   /** The person's setup: calendars, cards, name. Defaults to none of them. */
@@ -63,33 +64,33 @@ export interface Deps {
 
 // ---------- palette ----------
 // Lavender blue and red on the terminal's dark background. Everything else is a step of those two.
-export const TXT = { primary: "#e9e7ff", secondary: "#a09cc6", faint: "#5d5a80" } as const
-export const LAV = "#9aa5ff" as Color
-export const RED = "#ff4d5e" as Color
+const TXT = { primary: "#e9e7ff", secondary: "#a09cc6", faint: "#5d5a80" } as const
+const LAV = "#9aa5ff" as Color
+const RED = "#ff4d5e" as Color
 /** What actually happened: red, solid where the plan is dotted lavender. */
-export const REAL = RED
-export const REAL_DIM = "#a8434f" as Color
-export const REAL_BG = "#2a1519" as Color
+const REAL = RED
+const REAL_DIM = "#a8434f" as Color
+const REAL_BG = "#2a1519" as Color
 /** ActivityWatch's guesses: blue, apart from the red of what you or an agent wrote, and the plan's lavender. */
-export const GUESS = "#4fb3ff" as Color
+const GUESS = "#4fb3ff" as Color
 /** The list view's verdict on past blocks: green when it happened, red when it didn't. */
 export const DONE = "#4cc38a" as Color
 export const MISSED = RED
 /** A past block nobody answered for. */
 export const ASK = "#e0b060" as Color
-export const GUESS_DIM = "#3a7fb4" as Color
-export const GUESS_BG = "#0f1f2d" as Color
+const GUESS_DIM = "#3a7fb4" as Color
+const GUESS_BG = "#0f1f2d" as Color
 /** Levers are the one accent: lavender blue. */
-export const LEVER: Color = LAV
+const LEVER: Color = LAV
 export const CUR_BG: Color = "#1d1c38"
 /** The focused (selected) block: a dark shade on a light terminal, a lighter one on a dark terminal. */
 export const SEL_BG: Color = "#17162b"
 export const SEL_BG_DARK: Color = "#3d3b6e"
 /** The bar beside the focused block. */
-export const SEL_MARK_DARK: Color = "#ffffff"
-export const SEL_MARK_LIGHT: Color = "#4750b0"
+const SEL_MARK_DARK: Color = "#ffffff"
+const SEL_MARK_LIGHT: Color = "#4750b0"
 /** Whether a `#rrggbb` background is light. Unknown counts as dark. */
-export function isLight(bg: string | null | undefined): boolean {
+function isLight(bg: string | null | undefined): boolean {
   const m = bg ? /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(bg) : null
   if (!m) return false
   const [r, g, b] = [m[1], m[2], m[3]].map((h) => parseInt(h, 16) / 255)
@@ -101,7 +102,7 @@ const BOX_BG: Color = "#17162b"
 let selBg: Color = SEL_BG_DARK
 let selMark: Color = SEL_MARK_DARK
 /** Dither ramps, dark to light, 0xrrggbb. -1 is empty: the terminal's own background. */
-export const RAMP = {
+const RAMP = {
   lav: [-1, 0x1b1c3d, 0x2c3070, 0x4750b0, 0x7681ea, 0x9aa5ff, 0xc9ceff, 0xeeeeff],
   red: [-1, 0x2a0c18, 0x55142a, 0x8f1f3a, 0xd23a52, 0xff4d5e, 0xff8a95],
   dim: [-1, 0x2a2945, 0x3a3860, 0x4d4b78],
@@ -155,7 +156,7 @@ const CHART_VIEWS = ["sofar", "year", "log", "month"] as const
 /** A background fetch: idle until first asked, then loading, then ok or failed until asked again. */
 export type Fetch = { state: "idle" } | { state: "loading" } | { state: "ok"; at: number } | { state: "failed"; message: string }
 /** What ↑/↓ and Enter act on: the block under now (follow), or one the user moved to (pinned). */
-export type Selection = { mode: "follow" } | { mode: "pinned"; index: number }
+type Selection = { mode: "follow" } | { mode: "pinned"; index: number }
 /** A one-line message in the footer, shown until it expires. */
 type Flash = { text: string; until: number } | null
 
@@ -205,7 +206,7 @@ const KIND_OF: Record<LaneId, Kind> = { FIXED: "fixed", LEVERS: "lever", HABITS:
 /** How many past days ActivityWatch is read for when the dashboard opens, so days it was closed still count. */
 const BACKFILL = 14
 const UNDO = 50
-/** How often the dashboard fetches HEY and Fizzy on its own. */
+/** How often the dashboard fetches the calendars and cards on its own. */
 const POLL_MS = 5 * 60 * 1000
 
 /**
@@ -214,7 +215,7 @@ const POLL_MS = 5 * 60 * 1000
  * fingers in shadow separate from lit ones), cut dark at creases, and rimmed from that mask, so the fingers'
  * shapes read even at a few dots wide. The crop keeps both hands, the gap, and the forearms coming in from the edges.
  */
-export const HANDS: ArtStyle = {
+const HANDS: ArtStyle = {
   // Skin is warm; skin in shadow is less warm but dark, unlike the pale plaster.
   mask: (r, g, b) => {
     const warm = r - b
@@ -274,17 +275,17 @@ export function createUsman(deps: Deps) {
     art: undefined as Picture | null | undefined,
     cache: loadCache(deps.dataDir) as Cache,
     /** Calendar fetches by day, and the one card fetch. */
-    hey: new Map<string, Fetch>(),
+    fetches: new Map<string, Fetch>(),
     fizzy: { state: "idle" } as Fetch,
     flash: null as Flash,
     /** The files as last read, and what they were read for, so outside edits (the CLI, an agent) show up. */
     data: null as null | { key: string; plan: Plan; planError: string | null; actual: Actual[]; written: Actual[]; actualError: string | null; streaks: Streaks; streaksError: string | null },
-    /** Bumped when new HEY events arrive, so the plan built from them is rebuilt. */
-    heyVersion: 0,
+    /** Bumped when new calendar events arrive, so the plan built from them is rebuilt. */
+    eventsVersion: 0,
     /** ActivityWatch events by day, as last read, and the version that bumps when they arrive. */
     aw: new Map<string, AwDay>(),
     awVersion: 0,
-    /** When HEY and Fizzy were last asked, by r, a day change, or the timer. */
+    /** When the calendars and cards were last asked, by r, a day change, or the timer. */
     lastPoll: 0,
     /** The lanes scrolled by hand (wheel, PgUp/PgDn): the minute at the top. Null: automatic. */
     scrollMin: null as number | null,
@@ -307,9 +308,9 @@ export function createUsman(deps: Deps) {
     quit: () => {},
   }
 
-  /** The day's plan and the streaks, re-read whenever the day, the files, or the HEY events change. */
+  /** The day's plan and the streaks, re-read whenever the day, the files, or the calendar events change. */
   function data() {
-    const key = `${st.day}|${stamp(deps.dataDir, st.day)}|${st.heyVersion}|${st.awVersion}`
+    const key = `${st.day}|${stamp(deps.dataDir, st.day)}|${st.eventsVersion}|${st.awVersion}`
     if (st.data && st.data.key === key) return st.data
     const { plan, error } = loadPlan(deps.dataDir, st.day, st.cache.calendar.events)
     let streaks: Streaks = st.data ? st.data.streaks : { levers: { days: [] }, habits: [] }
@@ -342,7 +343,7 @@ export function createUsman(deps: Deps) {
   function past(): History {
     const now = deps.clock()
     const raw = data()
-    const key = `${dirStamp(deps.dataDir)}|${raw.key}|${st.heyVersion}|${now.ymd}|${now.min}`
+    const key = `${dirStamp(deps.dataDir)}|${raw.key}|${st.eventsVersion}|${now.ymd}|${now.min}`
     if (shown && shown.key === key) return shown.past
     shown = { key, past: history(deps.dataDir, raw.streaks, now, st.cache.calendar.events) }
     return shown.past
@@ -383,7 +384,7 @@ export function createUsman(deps: Deps) {
    */
   function takeEvents(ymd: string, got: Fetched) {
     st.cache.calendar = { events: mergeEvents(st.cache.calendar.events, got, ymd), fetchedAt: Date.now() }
-    st.heyVersion++
+    st.eventsVersion++
     if (got.errors.length) return
     try {
       syncPlanFile(deps.dataDir, ymd, st.cache.calendar.events, sources, ymd === deps.clock().ymd && got.events.length > 0)
@@ -394,16 +395,16 @@ export function createUsman(deps: Deps) {
 
   function fetchDay(ymd: string) {
     if (!sources.length) return
-    if (st.hey.get(ymd)?.state === "loading") return
-    st.hey.set(ymd, { state: "loading" })
+    if (st.fetches.get(ymd)?.state === "loading") return
+    st.fetches.set(ymd, { state: "loading" })
     deps
       .fetchEvents(ymd)
       .then((got) => {
         takeEvents(ymd, got)
-        st.hey.set(ymd, got.errors.length ? { state: "failed", message: got.errors.join("; ") } : { state: "ok", at: Date.now() })
+        st.fetches.set(ymd, got.errors.length ? { state: "failed", message: got.errors.join("; ") } : { state: "ok", at: Date.now() })
         persist()
       })
-      .catch((err: Error) => st.hey.set(ymd, { state: "failed", message: err.message }))
+      .catch((err: Error) => st.fetches.set(ymd, { state: "failed", message: err.message }))
       .finally(() => st.redraw())
   }
   function fetchCards() {
@@ -462,7 +463,7 @@ export function createUsman(deps: Deps) {
     st.day = ymd
     st.selection = { mode: "follow" }
     st.flash = null
-    if ((st.hey.get(ymd)?.state ?? "idle") === "idle") fetchDay(ymd)
+    if ((st.fetches.get(ymd)?.state ?? "idle") === "idle") fetchDay(ymd)
     if (!st.aw.has(ymd)) fetchActivity(ymd)
   }
 
@@ -490,20 +491,18 @@ export function createUsman(deps: Deps) {
     x = text(frame, x + 3, r.y, clock, S.primary)
     if (p.source !== "plan") text(frame, x + 3, r.y, p.source === "calendar" ? "calendar only, read-only" : sources.length ? "no plan, no events" : "no plan yet", S.faint)
     // Right side: levers score, then the day bar.
-    const d = dayProgress(st.day, now)
-    const pct = d ? `${String(Math.round(d.frac * 100)).padStart(3)}%` : ""
+    const frac = dayProgress(st.day, now)
+    const pct = `${String(Math.round(frac * 100)).padStart(3)}%`
     const barW = Math.max(8, Math.min(24, Math.floor(r.columns / 6)))
     const right = r.x + r.columns - 1
     const pctX = right - pct.length
     const barX = pctX - 1 - barW
-    if (d) {
-      text(frame, barX - 4, r.y, "day", S.faint)
-      dayBar(frame, { x: barX, y: r.y, columns: barW, rows: 1 }, d.frac)
-      text(frame, pctX, r.y, pct, S.secondary)
-    }
+    text(frame, barX - 4, r.y, "day", S.faint)
+    dayBar(frame, { x: barX, y: r.y, columns: barW, rows: 1 }, frac)
+    text(frame, pctX, r.y, pct, S.secondary)
     const lv = leverScore(streaks(), st.day)
     const lvText = `levers ${lv === null ? "—" : Math.round(lv * 100) + "%"}`
-    const lvX = (d ? barX - 4 : right) - 3 - lvText.length
+    const lvX = barX - 7 - lvText.length
     if (lvX > x + 4) text(frame, lvX, r.y, lvText, lv === null ? S.faint : S.leverText)
   }
 
@@ -628,6 +627,8 @@ export function createUsman(deps: Deps) {
     const i = plan().rows.findIndex((r) => blockKey(r) === key)
     if (i >= 0) st.selection = { mode: "pinned", index: i }
   }
+  /** Every block name of the last weeks, with the lane and length it had last. */
+  const remembered = () => [...known(deps.dataDir, addDays(st.day, 1)).values()]
   const mine = (key: string, row: Row) => (e: Actual) => e.block === key || (!e.block && blockOf(e, plan().rows) === plan().rows.findIndex((r) => blockKey(r) === blockKey(row)))
 
   /** When a block marked done now was done: its planned time, or, if that isn't over, the time just before now. */
@@ -656,9 +657,7 @@ export function createUsman(deps: Deps) {
     const v = verdictsFor(st.day)[plan().rows.indexOf(row)]
     if (v?.state !== "done") return void change(() => markDone(row))
     change(() => {
-      if (v.how !== "you") {
-        return notDone(row)
-      }
+      if (v.how !== "you") return notDone(row)
       const is = mine(blockKey(row), row)
       writeActual(deps.dataDir, { date: st.day, entries: written().filter((e) => !is(e)) }, by("you"))
       return `Unmarked ${row.title}.`
@@ -739,7 +738,7 @@ export function createUsman(deps: Deps) {
     let from = at ?? (st.day === now.ymd ? Math.ceil(now.min / 5) * 5 : 9 * 60)
     if (at === null) for (const r of rows) if (toMin(r.start) < from + 30 && toMin(r.end) > from) from = toMin(r.end)
     from = Math.min(from, 1409)
-    st.names = [...known(deps.dataDir, addDays(st.day, 1)).values()].map((k) => k.title)
+    st.names = remembered().map((k) => k.title)
     st.form = { what: "new", title: "New block", day: st.day, block: "", at: 0, error: "", fields: [textField("What", "", "→ takes the suggestion"), timeField("When", hm(from), hm(from + 30), true, TIMES), choiceField("Lane", LANES, kind, "←→ to change"), textField("Why", "", "optional")] }
   }
   /** e, Enter or a double-click: the focused block's title, time and lane. */
@@ -756,7 +755,7 @@ export function createUsman(deps: Deps) {
     const v = row ? verdictsFor(st.day)[rows.indexOf(row)] : undefined
     let when = row ? doneSpan(row) : { start: hm(Math.max(0, now.min - 30)), end: hm(Math.max(1, now.min)) }
     if (v && v.state === "done" && v.start) when = { start: v.start, end: v.end }
-    st.names = [...known(deps.dataDir, addDays(st.day, 1)).values()].map((k) => k.title)
+    st.names = remembered().map((k) => k.title)
     const blocks: Choice[] = [{ value: "none", label: "nothing planned" }, ...rows.map((r) => ({ value: blockKey(r), label: `${r.start} ${r.title}` }))]
     st.form = { what: "log", title: "What really happened", day: st.day, block: row ? blockKey(row) : "none", at: 1, error: "", fields: [textField("What", row ? row.title : "", "empty clears that time"), timeField("When", when.start, when.end, false, TIMES), choiceField("Counts for", blocks, row ? blockKey(row) : "none", "←→ to change"), textField("Why", (row ? logged(row)[0]?.why : "") ?? "", "optional")] }
   }
@@ -845,7 +844,7 @@ export function createUsman(deps: Deps) {
         follow(blockKey(saved))
         return `${title}: ${t.start}-${t.end}.${row.event !== undefined && time ? " Kept here; your calendar still has the old time." : ""}`
       }
-      const before = [...known(deps.dataDir, addDays(st.day, 1)).values()].find((k) => k.title === title)
+      const before = remembered().find((k) => k.title === title)
       const base = file()
       const add = checkRow({ start: t.start, end: t.end, title, kind, lever: kind === "lever" ? before?.lever : undefined, card: before?.card, why })
       const had = base.rows.map((r) => r.id)
@@ -885,7 +884,7 @@ export function createUsman(deps: Deps) {
     if (did === "cancel") st.form = null
     else if (did === "save") saveForm()
     else if (f.what === "new" && what.text !== titleBefore) {
-      const k = [...known(deps.dataDir, addDays(st.day, 1)).values()].find((x) => x.title === what.text)
+      const k = remembered().find((x) => x.title === what.text)
       if (k) {
         if (last.fresh) last.pick = Math.max(0, LANES.findIndex((c) => c.value === k.kind))
         if (f.fields[1].fresh && k.minutes >= 5) {
@@ -937,9 +936,9 @@ export function createUsman(deps: Deps) {
     const ch = key.name === "char" ? key.text : ""
     if (key.name === "escape" || ch === "q" || !row) st.asking = null
     else if (ch === "y" || ch === "d" || key.name === "enter") change(() => markDone(row))
-    else if (ch === "n")
-      void (change(() => notDone(row)) && openWhy())
-    else if (ch === "x") toggleSkip()
+    else if (ch === "n") {
+      if (change(() => notDone(row))) openWhy()
+    } else if (ch === "x") toggleSkip()
     else if (ch === "l") openAt(() => openLog(row))
     else if (ch === " " || key.name === "tab" || key.name === "right") st.asking?.shift()
     else if (ch === "u") {
@@ -1012,7 +1011,6 @@ export function createUsman(deps: Deps) {
     }
     const lx = (k: number) => xs[k]
     const lw = (k: number) => widths[k]
-    // Scroll so the selected block, or failing that now, stays in view.
     // Opens on 07:00; scrolls further only to keep the selected block (or now) in view.
     // A hand scroll (wheel, PgUp/PgDn) wins until the selection or the day changes.
     const maxTop = Math.max(0, g.height - gridRows)
@@ -1040,7 +1038,7 @@ export function createUsman(deps: Deps) {
     for (let m = g.from; m <= g.to; m += 60) {
       const y = yOf(rowAt(g, m))
       if (!visible(y)) continue
-      text(frame, r.x, y, hm(m === 1440 ? 1440 : m).replace("24:00", "24:00"), S.faint)
+      text(frame, r.x, y, hm(m), S.faint)
       text(frame, laneX0, y, "┄".repeat(Math.max(0, r.columns - GUT)), S.hourRule)
     }
 
@@ -1194,7 +1192,7 @@ export function createUsman(deps: Deps) {
     }
   }
 
-  /** The v1 flat list, on `v`. */
+  /** The flat list, on `v`. */
   function list(frame: Frame, r: Rect, now: Wall, p: Plan) {
     const rows = p.rows
     const pos = posOf(rows, now)
@@ -1248,7 +1246,7 @@ export function createUsman(deps: Deps) {
   // ---------- side panel ----------
   /** The hands from the Creation of Adam, Atkinson-dithered in lavender. Returns rows used. */
   function art(frame: Frame, r: Rect): number {
-    if (st.art === undefined) st.art = loadPpm(join(deps.assetsDir ?? join(deps.dataDir, ".."), deps.assetsDir ? "" : "assets", "hands.ppm"))
+    if (st.art === undefined) st.art = loadPpm(join(deps.assetsDir ?? join(deps.dataDir, "..", "assets"), "hands.ppm"))
     if (!st.art || r.rows < 4) return 0
     const rows = r.rows
     brailleArt(frame, { x: r.x, y: r.y, columns: r.columns, rows }, st.art, HANDS, ["#4750b0", "#7681ea", "#9aa5ff", "#c9ceff"])
@@ -1265,8 +1263,7 @@ export function createUsman(deps: Deps) {
     const view = CHART_VIEWS[st.chart % CHART_VIEWS.length]
     const head = text(frame, r.x, r.y, "COMPOUNDING", S.section)
     text(frame, head + 2, r.y, view === "sofar" ? "so far" : view === "month" ? "first 30 days" : view === "log" ? "1 year, log" : "1 year", S.faint)
-    const gx = text(frame, r.x + r.columns - 3, r.y, "g", S.key)
-    void gx
+    text(frame, r.x + r.columns - 3, r.y, "g", S.key)
     const plotRows = Math.max(3, r.rows - 4)
     const GUT = 6
     const plot = { x: r.x + GUT, y: r.y + 1, columns: r.columns - GUT, rows: plotRows }
@@ -1330,16 +1327,15 @@ export function createUsman(deps: Deps) {
     const axisY = plot.y + plot.rows
     const start = gameStart(streaks(), now.ymd)
     const endDate = addDays(start, T - 1)
-    const short = (ymd: string) => longDate(ymd).replace(/^\w+ /, "").replace(/, \d+$/, "")
-    text(frame, plot.x, axisY, short(start), S.faint)
-    const endTxt = view === "month" || view === "sofar" ? short(endDate) : `${short(endDate)} '${endDate.slice(2, 4)}`
+    text(frame, plot.x, axisY, shortDate(start), S.faint)
+    const endTxt = view === "month" || view === "sofar" ? shortDate(endDate) : `${shortDate(endDate)} '${endDate.slice(2, 4)}`
     text(frame, plot.x + plot.columns - endTxt.length, axisY, endTxt, S.faint)
     // Summary.
     const p = pts.length ? pts[pts.length - 1].p : 1
     const pct = (p - 1) * 100
     let x = text(frame, r.x, axisY + 1, "p ", S.faint)
     x = text(frame, x, axisY + 1, p.toFixed(4), S.red)
-    text(frame, x + 2, axisY + 1, `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}% since ${short(start)}`, S.secondary)
+    text(frame, x + 2, axisY + 1, `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}% since ${shortDate(start)}`, S.secondary)
     text(frame, r.x, axisY + 2, truncate(curveNote(pts), r.columns), S.faint)
     return axisY + 3 - r.y
   }
@@ -1407,7 +1403,7 @@ export function createUsman(deps: Deps) {
     }
     if (y + 1 < r.y + r.rows) {
       y++
-      text(frame, gx, y, longDate(addDays(now.ymd, -(days - 1))).replace(/^\w+ /, "").replace(/, \d+$/, ""), S.faint)
+      text(frame, gx, y, shortDate(addDays(now.ymd, -(days - 1))), S.faint)
       text(frame, gx + days * 2 - 6, y, "today", S.faint)
     }
     return y - r.y + 1
@@ -1439,10 +1435,10 @@ export function createUsman(deps: Deps) {
     // Room the sections below the art need: chart (10 at least), levers (8), habits (title, rows, dates), gaps.
     const habitRows = 2 + streaks().habits.length
     const below = 9 + 1 + 8 + 1 + habitRows
-    if (!stacked && left() - below >= 7) {
+    if (left() - below >= 7) {
       y += art(frame, { x: r.x, y, columns: r.columns, rows: Math.min(15, left() - below - 1) }) + 1
     }
-    const chartRows = stacked ? 8 : Math.min(14, Math.max(9, left() - 1 - 8 - 1 - habitRows))
+    const chartRows = Math.min(14, Math.max(9, left() - 1 - 8 - 1 - habitRows))
     if (left() >= 6) y += chart(frame, { x: r.x, y, columns: r.columns, rows: Math.min(chartRows, left()) }, now) + 1
     if (left() >= 8) y += heatmap(frame, { x: r.x, y, columns: r.columns, rows: 8 }, now) + 1
     if (left() >= 2) habits(frame, { x: r.x, y, columns: r.columns, rows: left() }, now)
@@ -1498,21 +1494,20 @@ export function createUsman(deps: Deps) {
     if (row.card) text(frame, x + 2, r.y, cardUrl(row.card) ?? `card #${row.card}`, S.faint, clip)
   }
 
-  /** Notices or the plan's reminder, then key help. */
-  /** `reminderInPanel`: the side panel shows the reminder, so the footer leaves it out. */
+  /** Notices or the plan's reminder, then key help. `reminderInPanel`: the side panel shows the reminder, so the footer leaves it out. */
   function footer(frame: Frame, r: Rect, p: Plan, reminderInPanel: boolean) {
     const w = r.columns - 2
     const d = data()
-    const heyFetch = st.hey.get(st.day) ?? { state: "idle" }
+    const calendarFetch = st.fetches.get(st.day) ?? { state: "idle" }
     const problems = [
       deps.configError ? `Settings ignored: ${deps.configError}` : "",
       d.planError ? `Plan file ignored: ${d.planError}` : "",
       d.streaksError ? `Streaks ignored: ${d.streaksError}` : "",
       d.actualError ? `What happened ignored: ${d.actualError}` : "",
-      heyFetch.state === "failed" ? `${heyFetch.message}. Showing cached events.` : "",
+      calendarFetch.state === "failed" ? `${calendarFetch.message}. Showing cached events.` : "",
       st.fizzy.state === "failed" ? `${st.fizzy.message}. Showing cached cards.` : "",
     ].filter(Boolean)
-    const loading = heyFetch.state === "loading" || st.fizzy.state === "loading"
+    const loading = calendarFetch.state === "loading" || st.fizzy.state === "loading"
     // What a key just did comes first; a problem that lasts is still there when it fades.
     const status: [string, StyleInput] | null = st.flash && st.flash.until > Date.now()
       ? [st.flash.text, S.primary]
@@ -1636,7 +1631,7 @@ export function createUsman(deps: Deps) {
     footer(frame, { x: foot.x, y: foot.y + 2, columns: foot.columns, rows: 2 }, p, reminderInPanel)
     let main: Rect
     let side: Rect
-    // Every view keeps the same frame (side panel included), so switching with v or m moves nothing.
+    // Every view keeps the same frame (side panel included), so switching with v or a moves nothing.
     if (W >= 120) {
       ;[main, side] = split(body, "columns", [-1, W >= 140 ? 46 : 42], 3)
       for (let y = body.y; y < body.y + body.rows; y++) text(frame, side.x - 2, y, "│", S.hourRule)
@@ -1738,13 +1733,11 @@ export function createUsman(deps: Deps) {
     else if (ch === "a") st.layout = st.layout === "actual" ? "lanes" : "actual"
     else if (key.name === "up" || ch === "k" || key.name === "down" || ch === "j") {
       if (!rows.length) return true
-      const pos = st.day === now.ymd ? nowPosition(rows, now.min) : { current: -1, gapBefore: -1 }
-      const cur = selected(rows, pos)
+      const cur = selected(rows, posOf(rows, now))
       const step = key.name === "up" || ch === "k" ? -1 : 1
       st.selection = { mode: "pinned", index: Math.max(0, Math.min(rows.length - 1, cur + step)) }
     } else if (ch === "o") {
-      const pos = st.day === now.ymd ? nowPosition(rows, now.min) : { current: -1, gapBefore: -1 }
-      const row = rows[selected(rows, pos)]
+      const row = focused()
       const url = row && row.card ? cardUrl(row.card) : undefined
       if (!row || !row.card) say("This block has no card.")
       else if (!url) say(`Card #${row.card} has no link: set cardsUrl (usman config set cardsUrl URL).`)

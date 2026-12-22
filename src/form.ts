@@ -7,7 +7,7 @@ export interface Choice {
   value: string
   label: string
 }
-export interface Field {
+interface Field {
   name: string
   text: string
   /** Untouched since it was filled in: the first letter typed replaces it all. */
@@ -20,7 +20,7 @@ export interface Field {
   time: TimeEdit | null
 }
 /** "13:40-14:30" as four parts: start hour, start minute, end hour, end minute. */
-export interface TimeEdit {
+interface TimeEdit {
   part: number
   start: number
   end: number

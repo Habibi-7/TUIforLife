@@ -16,7 +16,7 @@ export function setCardsUrl(url: string | undefined) {
 export const cardUrl = (n: number): string | undefined => (cardsUrl ? cardsUrl.replace("{n}", String(n)) : undefined)
 
 /** How events from one calendar become blocks. */
-export interface CalendarRule {
+interface CalendarRule {
   name: string
   kind: Kind | undefined
   cards: boolean | undefined
@@ -142,7 +142,7 @@ export function nameOf(title: string): string {
 }
 
 // ---------- time ----------
-const pad = (n: number) => (n < 10 ? "0" + n : "" + n)
+export const pad = (n: number) => (n < 10 ? "0" + n : "" + n)
 export const hm = (min: number) => pad(Math.floor(min / 60)) + ":" + pad(min % 60)
 
 /** "HH:MM" (24h, zero padded) to minutes since midnight, or NaN. */
@@ -237,10 +237,13 @@ export function weekday(ymd: string): number {
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 export const dayName = (ymd: string) => DAYS[weekday(ymd)]
-export function longDate(ymd: string): string {
+/** "Dec 9" */
+export function shortDate(ymd: string): string {
   const p = ymdParts(ymd)
-  return `${dayName(ymd)} ${MONTHS[p[1] - 1]} ${p[2]}, ${p[0]}`
+  return `${MONTHS[p[1] - 1]} ${p[2]}`
 }
+/** "Wed Dec 9, 2026" */
+export const longDate = (ymd: string): string => `${dayName(ymd)} ${shortDate(ymd)}, ${ymdParts(ymd)[0]}`
 
 // ---------- files ----------
 export function readJson<T>(path: string, fallback: T): T {
@@ -252,12 +255,11 @@ export function readJson<T>(path: string, fallback: T): T {
   }
 }
 
-
+/** Blocks in time order. */
+export const byStart = (a: Row, b: Row) => toMin(a.start) - toMin(b.start) || toMin(a.end) - toMin(b.end)
 /** Rows with valid HH:MM times, sorted by start time in minutes. */
 export function sortRows(rows: Row[]): Row[] {
-  return rows
-    .filter((r) => !Number.isNaN(toMin(r.start)) && !Number.isNaN(toMin(r.end)))
-    .sort((a, b) => toMin(a.start) - toMin(b.start) || toMin(a.end) - toMin(b.end))
+  return rows.filter((r) => !Number.isNaN(toMin(r.start)) && !Number.isNaN(toMin(r.end))).sort(byStart)
 }
 
 const CARD_IN_TITLE = /\s*\((?:fizzy\s+)?card\s+#?(\d+)\)/i
@@ -303,7 +305,7 @@ export function eventRows(events: CalEvent[], ymd: string): Row[] {
 // ---------- streaks ----------
 export const scoreOf = (r: Result | undefined) => (r === "Done" ? 1 : r === "Partly" ? 0.5 : 0)
 
-export interface HabitStats {
+interface HabitStats {
   name: string
   card?: number
   current: number
@@ -358,10 +360,8 @@ export function leverScore(s: Streaks, ymd: string): number | null {
  * How far through the day `now` is, 0..1, midnight to midnight.
  * Days before today are 1, days after are 0.
  */
-export function dayProgress(day: string, now: Wall): { from: string; to: string; frac: number } {
-  // The whole day, midnight to midnight, whatever is planned.
-  const frac = day < now.ymd ? 1 : day > now.ymd ? 0 : Math.max(0, Math.min(1, (now.min * 60 + now.sec) / 86400))
-  return { from: "00:00", to: "24:00", frac }
+export function dayProgress(day: string, now: Wall): number {
+  return day < now.ymd ? 1 : day > now.ymd ? 0 : Math.max(0, Math.min(1, (now.min * 60 + now.sec) / 86400))
 }
 
 /** Which row is current at `min`, and where the "now" line goes when `min` falls in a gap. */
@@ -373,7 +373,7 @@ export function nowPosition(rows: Row[], min: number): { current: number; gapBef
   return { current: -1, gapBefore: rows.length }
 }
 
-export type SignalStatus = "open" | "done" | "missed"
+type SignalStatus = "open" | "done" | "missed"
 /** A day's signal: done once marked; open until the day is over, then missed. Null without a signal. */
 export function signalStatus(signal: string | undefined, done: boolean | undefined, ymd: string, today: string): SignalStatus | null {
   if (!signal?.trim()) return null

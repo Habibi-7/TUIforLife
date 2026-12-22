@@ -4,9 +4,9 @@
 // plans come only from the CLI (you or an agent).
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import { type Kind, setCalendarLookup, setCardsUrl, setTimeZone, systemTimeZone, validTimeZone } from "./model.ts"
+import { type AllOf, type Kind, setCalendarLookup, setCardsUrl, setTimeZone, systemTimeZone, validTimeZone } from "./model.ts"
 export { systemTimeZone, validTimeZone }
-import { DataError, writeSecure } from "./store.ts"
+import { DataError, KINDS, writeSecure } from "./store.ts"
 import { setPrivate } from "./aw.ts"
 import { setGameStart } from "./compound.ts"
 
@@ -21,7 +21,7 @@ export interface CalendarSetup {
   color: string | undefined
 }
 /** A calendar read from its private iCal (.ics) link: Google, Outlook, iCloud, Fastmail and most others. */
-export interface IcsCalendar extends CalendarSetup {
+interface IcsCalendar extends CalendarSetup {
   /** The secret address. It's a password: never logged, shown or committed. */
   url: string
 }
@@ -45,10 +45,9 @@ export interface Config {
 }
 
 export const configPath = (dir: string) => join(dir, "config.json")
-export const KIND_NAMES: Kind[] = ["fixed", "lever", "habit", "open", "buffer"]
 
 /** A config that breaks a rule. It's a DataError, so the CLI exits 3 and names the field. */
-export class ConfigError extends DataError {
+class ConfigError extends DataError {
   constructor(field: string, message: string) {
     super(field ? `config.${field}` : "config", message)
   }
@@ -58,6 +57,20 @@ export function defaultConfig(): Config {
   return { name: undefined, timeZone: systemTimeZone(), start: undefined, ics: [], hey: undefined, cardsUrl: undefined, fizzy: undefined, private: { label: "Private", patterns: [] } }
 }
 
+/** The one way to copy a config: `c` with the fields in `p` over it, for the same reasons as rowOf in model.ts. */
+export function configOf(c: Config, p: Partial<Config> = {}): Config {
+  const out: AllOf<Config> = {
+    name: "name" in p ? p.name : c.name,
+    timeZone: p.timeZone ?? c.timeZone,
+    start: "start" in p ? p.start : c.start,
+    ics: p.ics ?? c.ics,
+    hey: "hey" in p ? p.hey : c.hey,
+    cardsUrl: "cardsUrl" in p ? p.cardsUrl : c.cardsUrl,
+    fizzy: "fizzy" in p ? p.fizzy : c.fizzy,
+    private: p.private ?? c.private,
+  }
+  return out
+}
 
 /** A feed link as fetched: webcal:// is https://. Anything but http(s) is refused. */
 export function feedUrl(url: string): string {
@@ -88,7 +101,7 @@ function setup(raw: unknown, field: string): CalendarSetup {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
   const name = str(r.name, `${field}.name`, true)!
   const kind = str(r.kind, `${field}.kind`) as Kind | undefined
-  if (kind !== undefined && !KIND_NAMES.includes(kind)) throw new ConfigError(`${field}.kind`, `must be one of ${KIND_NAMES.join(", ")}`)
+  if (kind !== undefined && !KINDS.includes(kind)) throw new ConfigError(`${field}.kind`, `must be one of ${KINDS.join(", ")}`)
   if (r.cards !== undefined && typeof r.cards !== "boolean") throw new ConfigError(`${field}.cards`, "must be true or false")
   return { name, kind, cards: r.cards as boolean | undefined, color: color(r.color, `${field}.color`) }
 }
@@ -213,7 +226,7 @@ export function publicConfig(c: Config): Record<string, unknown> {
 
 const setupRaw = (s: CalendarSetup) => ({ name: s.name, kind: s.kind, cards: s.cards, color: s.color })
 /** The config as stored: unset fields left out. */
-export function rawConfig(c: Config): Record<string, unknown> {
+function rawConfig(c: Config): Record<string, unknown> {
   const hey: Record<string, unknown> = {}
   if (c.hey) for (const [id, s] of Object.entries(c.hey.calendars)) hey[id] = setupRaw(s)
   return {

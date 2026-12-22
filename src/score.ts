@@ -23,7 +23,7 @@ export function leverDay(d: DayMarks, now: Wall, verdicts: Verdict[] = judge(d, 
 const isHabit = (h: Habit, r: Row) => (h.card !== undefined && r.card === h.card) || (r.kind === "habit" && nameOf(r.title) === nameOf(h.name))
 
 /** A habit's day from its blocks: Done if any is done, skipped if all were skipped, else No; null when not planned or still to come. */
-export function habitMark(h: Habit, d: DayMarks, now: Wall, verdicts: Verdict[] = judge(d, now)): Result | "skipped" | null {
+function habitMark(h: Habit, d: DayMarks, now: Wall, verdicts: Verdict[] = judge(d, now)): Result | "skipped" | null {
   const marks = verdicts.filter((_v, i) => isHabit(h, d.rows[i])).map((v) => v.state)
   if (!marks.length) return null
   if (marks.includes("done")) return "Done"
@@ -76,7 +76,7 @@ function fill(s: Streaks, days: DayMarks[], verdicts: Verdict[][], now: Wall): S
 }
 
 /** What one day holds, from its files. A day without a plan file reads its blocks from the calendar (`events`). */
-export function dayMarks(dir: string, ymd: string, events: CalEvent[]): DayMarks {
+function dayMarks(dir: string, ymd: string, events: CalEvent[]): DayMarks {
   let entries: Actual[] = []
   try {
     entries = readActual(dir, ymd).entries

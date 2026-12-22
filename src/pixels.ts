@@ -75,9 +75,9 @@ export interface ArtStyle {
 /**
  * A picture as 1-bit dots, w x h: each dot averages the source pixels under it, the figure is
  * shaded by `shade` and outlined from its mask (so plaster cracks don't draw lines), then
- * Atkinson error diffusion picks the dots. Exported for previews and tests.
+ * Atkinson error diffusion picks the dots.
  */
-export function artDots(pic: Picture, w: number, h: number, style: ArtStyle): Uint8Array {
+function artDots(pic: Picture, w: number, h: number, style: ArtStyle): Uint8Array {
   const [cx0, cy0, cx1, cy1] = style.crop
   const cw = (cx1 - cx0) * pic.w
   const ch = (cy1 - cy0) * pic.h
@@ -201,7 +201,7 @@ export function brailleArt(frame: Frame, r: Rect, pic: Picture, style: ArtStyle,
  * Braille dots as a dot matrix: 2x4 dots a cell, each lit or not, with the gaps between them
  * left dark. One color per cell; when several marks share a cell, the highest priority wins.
  */
-export interface Dots {
+interface Dots {
   columns: number
   rows: number
   w: number

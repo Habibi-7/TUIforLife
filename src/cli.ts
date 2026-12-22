@@ -5,14 +5,14 @@
 // Only `usman sync` and `usman doctor` read the calendars (read-only); nothing writes to them.
 // `day` falls back to calendar events already in cache.json.
 import { existsSync, readdirSync, statSync } from "node:fs"
-import { type CalendarSetup, type Config, configPath, configSources, feedUrl, KIND_NAMES, publicConfig, readConfig, redact, systemTimeZone, validTimeZone, writeConfig } from "./config.ts"
+import { type CalendarSetup, type Config, configOf, configPath, configSources, feedUrl, publicConfig, readConfig, redact, systemTimeZone, validTimeZone, writeConfig } from "./config.ts"
 import { compound, curveNote, gameStart } from "./compound.ts"
 import { addDays, blockKey, type Cal, cardUrl, dayProgress, habitStats, hm, longDate, nameOf, nowPosition, type Kind, signalStatus, type Row, rowOf, type Streaks, toMin, type Wall } from "./model.ts"
 import { type AwDay, cleanTitle, labelOf } from "./aw.ts"
 import { by, type Change, describe, readLog } from "./log.ts"
 import { blockOf, type Verdict } from "./happened.ts"
 import { type History, history, saveSeen, verdictsOf } from "./score.ts"
-import { type Fetched, loadCache, mergeEvents, saveCache } from "./sources.ts"
+import { type Fetched, loadCache, mergeEvents, saveCache, sourceOf } from "./sources.ts"
 import { type Actual, carve, checkActual, checkPlan, checkRow, checkRule, DataError, entryOf, findRow, isDate, known, loadPlan, KINDS, MODES, newPlan, planDates, planOf, type PlanFile, privateDir, readActual, readPlan, readRules, readSeen, readStreaks, RESULTS, SOURCES, syncPlanFile, writeActual, writePlan, writeRules, writeStreaks } from "./store.ts"
 
 export interface Io {
@@ -134,7 +134,6 @@ function dayView(io: Io, ymd: string) {
   const of = entries.map((e) => blockOf(e, rows))
   const source = file ? "plan" : rows.length ? "calendar-cache" : "none"
   const pos = ymd === now.ymd ? nowPosition(rows, now.min) : { current: -1, gapBefore: -1 }
-  const prog = dayProgress(ymd, now)
   return {
     date: ymd,
     label: longDate(ymd),
@@ -144,7 +143,7 @@ function dayView(io: Io, ymd: string) {
     signal: file?.signal ?? null,
     next: file?.next ?? null,
     signalStatus: file ? signalStatus(file.signal, file.signalDone, ymd, now.ymd) : null,
-    progress: prog ? Math.round(prog.frac * 1000) / 1000 : null,
+    progress: Math.round(dayProgress(ymd, now) * 1000) / 1000,
     rows: rows.map(
       (r, i): DayRow => ({
         n: i + 1,
@@ -346,7 +345,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       if (startFlag !== undefined && !isDate(startFlag)) throw new UsageError("--start takes a date, YYYY-MM-DD")
       // The game starts the day you set usman up, or the first day you logged anything before that.
       const start = startFlag ?? c.start ?? gameStart(readStreaks(io.dataDir), io.clock().ymd)
-      const next = writeConfig(io.dataDir, { name: name === undefined ? c.name : name || undefined, timeZone: tz ?? c.timeZone, start, ics: c.ics, hey: c.hey, cardsUrl: c.cardsUrl, fizzy: c.fizzy, private: c.private })
+      const next = writeConfig(io.dataDir, configOf(c, { name: name === undefined ? c.name : name || undefined, timeZone: tz ?? c.timeZone, start }))
       const text = [
         `${existed ? "Updated" : "Created"} ${configPath(io.dataDir)} (time zone ${next.timeZone}).`,
         "",
@@ -432,14 +431,14 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       const hey = flag(a, "hey")
       if ((ics === undefined) === (hey === undefined)) throw new UsageError("give one of --ics URL (or -) or --hey ID")
       const kind = flag(a, "kind") as Kind | undefined
-      if (kind !== undefined && !KIND_NAMES.includes(kind)) throw new UsageError(`--kind takes ${KIND_NAMES.join(", ")}`)
+      if (kind !== undefined && !KINDS.includes(kind)) throw new UsageError(`--kind takes ${KINDS.join(", ")}`)
       const cardsFlag = flag(a, "cards")
       if (cardsFlag !== undefined && cardsFlag !== "on" && cardsFlag !== "off") throw new UsageError("--cards takes on or off")
       const setup = { name, kind, cards: cardsFlag === undefined ? undefined : cardsFlag === "on", color: flag(a, "color") }
       const c = readConfig(io.dataDir)
       const taken = c.ics.some((f) => f.name.toLowerCase() === name.toLowerCase()) || Object.values(c.hey?.calendars ?? {}).some((h) => h.name.toLowerCase() === name.toLowerCase())
       if (taken) throw new DataError("calendar", `"${name}" is already connected. Remove it first: usman calendar rm "${name}"`)
-      const next: Config = { name: c.name, timeZone: c.timeZone, start: c.start, ics: c.ics.slice(), hey: c.hey, cardsUrl: c.cardsUrl, fizzy: c.fizzy, private: c.private }
+      const next = configOf(c, { ics: c.ics.slice() })
       if (ics !== undefined) {
         const raw = ics === "-" ? io.stdin().trim().split(/\s+/)[0] ?? "" : ics
         let url: string
@@ -471,7 +470,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       for (const [id, h] of Object.entries(c.hey?.calendars ?? {})) if (h.name.toLowerCase() !== name) cals[id] = h
       const heyLeft = Object.keys(cals).length
       if (ics.length === c.ics.length && heyLeft === Object.keys(c.hey?.calendars ?? {}).length) throw new DataError("calendar", `no calendar named "${a.pos.join(" ")}" (usman calendar lists them)`)
-      const saved = writeConfig(io.dataDir, { name: c.name, timeZone: c.timeZone, start: c.start, ics, hey: heyLeft ? { bin: c.hey?.bin, calendars: cals } : undefined, cardsUrl: c.cardsUrl, fizzy: c.fizzy, private: c.private })
+      const saved = writeConfig(io.dataDir, configOf(c, { ics, hey: heyLeft ? { bin: c.hey?.bin, calendars: cals } : undefined }))
       return { data: { calendars: calendarList(saved).list }, text: `Disconnected. ${calendarList(saved).text}` }
     },
   },
@@ -503,7 +502,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           const got = io.fetchEvents(c, io.clock().ymd)
           for (const s of configSources(c)) {
             const label = s === "hey" ? "HEY" : s.slice(4)
-            const n = got.events.filter((e) => (s === "hey" ? e.calendar.id.startsWith("hey:") : e.calendar.id === s)).length
+            const n = got.events.filter((e) => sourceOf(e) === s).length
             const err = got.errors.find((e) => e.startsWith(`${label}:`))
             add(`calendar ${label}`, !err, err ?? `answered: ${n} timed events this week`)
           }
@@ -748,7 +747,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           merged.skipped = undefined
         }
         // The reason it was planned isn't the reason it was skipped, so a new answer drops the old one.
-        const answered = (p.rows[i].skipped !== merged.skipped && has(a, "skip")) || (p.rows[i].missed !== merged.missed && has(a, "missed"))
+        const answered = (was.skipped !== merged.skipped && has(a, "skip")) || (was.missed !== merged.missed && has(a, "missed"))
         merged.why = flag(a, "why") ?? (answered ? undefined : was.why)
         for (const f of a.flags.clear || []) {
           if (!["lever", "card", "cal", "actual", "moved", "skipped", "missed", "renamed", "why"].includes(f)) throw new UsageError(`--clear takes lever, card, cal, actual, skipped, missed, why, moved or renamed, not ${f}`)
@@ -898,8 +897,8 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           name: "your first name, optional",
           timeZone: "IANA zone, e.g. America/New_York; default: the system's",
           start: "YYYY-MM-DD the compounding game starts (p = 1.0); default: the first day anything was logged",
-          ics: [{ name: "calendar name on blocks", url: "private iCal link (a secret; shown redacted)", kind: KIND_NAMES, cards: "true/false: whether (card N) in titles links a card", color: "#rrggbb" }],
-          hey: { bin: "path to the hey CLI, optional", calendars: { "<HEY calendar id>": { name: "text", kind: KIND_NAMES, cards: "boolean", color: "#rrggbb" } } },
+          ics: [{ name: "calendar name on blocks", url: "private iCal link (a secret; shown redacted)", kind: KINDS, cards: "true/false: whether (card N) in titles links a card", color: "#rrggbb" }],
+          hey: { bin: "path to the hey CLI, optional", calendars: { "<HEY calendar id>": { name: "text", kind: KINDS, cards: "boolean", color: "#rrggbb" } } },
           cardsUrl: "a link with {n} for the card number, e.g. https://example.com/cards/{n}",
           fizzy: { board: "Fizzy board id", columns: "column names shown, default Today, In Progress", bin: "path to the fizzy CLI, optional" },
           private: { label: "what private windows show as", patterns: "regexes on window titles ActivityWatch must never show" },

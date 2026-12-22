@@ -6,10 +6,10 @@ export type LaneId = "FIXED" | "LEVERS" | "HABITS" | "LIFE" | "ACTUAL"
 const LANE_OF: Record<Kind, LaneId> = { fixed: "FIXED", lever: "LEVERS", habit: "HABITS", open: "LIFE", buffer: "LIFE" }
 const ORDER: LaneId[] = ["FIXED", "LEVERS", "HABITS", "LIFE", "ACTUAL"]
 /** Minutes per screen row, finest first. */
-export const SCALES = [10, 15, 20, 30]
+const SCALES = [10, 15, 20, 30]
 /** The part of the day the lanes open on and size their scale to; the rest is a scroll away. */
 export const VIEW_FROM = 7 * 60
-export const VIEW_TO = 23 * 60
+const VIEW_TO = 23 * 60
 
 export interface Placed {
   /** Index into the plan's sorted rows. */
@@ -34,15 +34,16 @@ export interface DayGrid {
   placed: Placed[]
 }
 
-export const laneOf = (row: Row): LaneId => LANE_OF[row.kind] || "LIFE"
+const laneOf = (row: Row): LaneId => LANE_OF[row.kind] || "LIFE"
 
 /** The grid row a time falls in. */
 export const rowAt = (g: { from: number; scale: number }, min: number) => Math.floor((min - g.from) / g.scale)
 
 /**
  * Lays a day's rows out in lanes. `rows` must be sorted. The scale is the finest of SCALES that
- * fits 07:00-23:00 in `avail` rows; the grid itself always runs midnight to midnight, else the coarsest. Two blocks that would share a row in one lane
- * are pushed down one row at a time, so no block is ever hidden.
+ * fits 07:00-23:00 in `avail` rows, else the coarsest; the grid itself always runs midnight to
+ * midnight. Where two blocks in a lane would share a row, the earlier one's tail is trimmed or the
+ * later one is pushed down, so no block is ever hidden.
  */
 export function layDay(rows: Row[], avail: number): DayGrid {
   const used = new Set<LaneId>(rows.map(laneOf))

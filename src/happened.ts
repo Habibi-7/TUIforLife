@@ -15,7 +15,7 @@ export interface DayMarks {
   entries: Actual[]
   seen?: SeenFile | null
 }
-export type State = "done" | "missed" | "skipped" | "ask" | "ahead"
+type State = "done" | "missed" | "skipped" | "ask" | "ahead"
 export interface Verdict {
   state: State
   /** Who says so: you (or an agent), the computer, or habit. "" when nobody does. */
@@ -64,7 +64,7 @@ export function blockOf(e: Actual, rows: Row[]): number {
 }
 
 /** Where you were between two times: away (left and came back), the label most of it went to, or "" when it isn't clear. */
-export function placeOf(start: string, end: string, seen: SeenFile | null | undefined): string {
+function placeOf(start: string, end: string, seen: SeenFile | null | undefined): string {
   if (!seen) return ""
   const a = toMin(start)
   const b = toMin(end)

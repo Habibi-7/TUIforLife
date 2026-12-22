@@ -5,11 +5,10 @@
 // events from it rebuilds every version the day went through.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { hm, type Row, rowOf, type Streaks, zoned } from "./model.ts"
+import { hm, pad, type Row, rowOf, type Streaks, zoned } from "./model.ts"
 import type { PlanFile } from "./store.ts"
 
 export type Who = "you" | "agent" | "sync"
-export const WHOS: Who[] = ["you", "agent", "sync"]
 /** Who made a change and, when they said, why. */
 export interface Change {
   who: Who
@@ -19,14 +18,14 @@ export const by = (who: Who, why?: string): Change => ({ who, why: why?.trim() |
 
 export type What = "plan" | "actual" | "streaks" | "rules"
 /** One change to one field or record: its state before and after (undefined: it didn't exist). */
-export interface Diff {
+interface Diff {
   /** "row" (a block, by id), "field" (a day-level plan field), "entry", "lever-day", "habit", "rules". */
   item: string
   key: string
   before: unknown
   after: unknown
 }
-export interface LogEvent {
+interface LogEvent {
   /** Real time it happened, UTC. */
   at: string
   /** The same instant as wall time in the app's time zone, YYYY-MM-DDTHH:MM:SS. */
@@ -41,8 +40,7 @@ export interface LogEvent {
   changes: Diff[]
 }
 
-const pad = (n: number) => (n < 10 ? "0" + n : "" + n)
-export const logDir = (dir: string) => join(dir, "log")
+const logDir = (dir: string) => join(dir, "log")
 export const firstPlanPath = (dir: string, ymd: string) => join(logDir(dir), "first", `plan-${ymd}.json`)
 
 /** Appends an event if anything changed. Logging never stops a save: a failure is swallowed. */
@@ -127,7 +125,7 @@ export function diffRules(before: unknown[], after: unknown[]): Diff[] {
 }
 
 /** A new permanent block id. */
-export function newId(): string {
+function newId(): string {
   let s = ""
   for (let i = 0; i < 10; i++) s += "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)]
   return "b_" + s
@@ -135,8 +133,8 @@ export function newId(): string {
 
 /**
  * Gives every row a permanent id: its own, else an unused id from the old rows of the same block
- * (same HEY event, else same title and start, else same title), else a new one. So a plan put
- * that leaves ids out, or a HEY sync, keeps blocks' identities.
+ * (same calendar event, else same title and start, else same title), else a new one. So a plan put
+ * that leaves ids out, or a calendar sync, keeps blocks' identities.
  */
 export function assignIds(old: Row[], rows: Row[]): Row[] {
   const used = new Set<string>()

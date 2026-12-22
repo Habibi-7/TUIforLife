@@ -10,7 +10,7 @@ import { TEST_CONFIG, fetched, heyEvent, must } from "./setup.ts"
 import { runCli } from "../src/cli.ts"
 import { makeClock, type Row, rowOf } from "../src/model.ts"
 import { readLog, firstPlanPath } from "../src/log.ts"
-import { checkPlan, findDataDir, newPlan, planOf, planPath, readPlan, readRules, readStreaks, syncPlan, syncPlanFile } from "../src/store.ts"
+import { checkPlan, findDataDir, newPlan, planOf, planPath, readPlan, readRules, syncPlan, syncPlanFile } from "../src/store.ts"
 import { ASK, createUsman, DONE, MISSED } from "../src/view.ts"
 
 const DATA = join(import.meta.dirname, "..", "examples", "data")

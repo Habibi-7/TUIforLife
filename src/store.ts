@@ -2,9 +2,9 @@
 // The dashboard and the CLI both go through here, so a plan an agent writes is a plan the
 // dashboard can draw. Every write is validated first and lands atomically (temp file, rename).
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { assignIds, by, type Change, diffEntries, diffPlan, diffRules, diffStreaks, keepFirstPlan, record } from "./log.ts"
-import { addDays, type AllOf, type Cal, type CalEvent, eventRows, type Habit, type Kind, type LeverDay, nameOf, type Plan, type Result, type Row, rowOf, type Streaks, toMin, zoned } from "./model.ts"
+import { addDays, type AllOf, type Cal, type CalEvent, eventRows, type Habit, type Kind, type LeverDay, byStart, nameOf, type Plan, type Result, type Row, rowOf, scoreOf, type Streaks, toMin, zoned } from "./model.ts"
 
 export const KINDS: Kind[] = ["fixed", "lever", "habit", "open", "buffer"]
 export const RESULTS: Result[] = ["Done", "Partly", "No"]
@@ -57,13 +57,12 @@ export class DataError extends Error {
 
 // ---------- where the data lives ----------
 export const planPath = (dir: string, ymd: string) => join(dir, `plan-${ymd}.json`)
-export const actualPath = (dir: string, ymd: string) => join(dir, `actual-${ymd}.json`)
-export const rulesPath = (dir: string) => join(dir, "rules.json")
-export const streaksPath = (dir: string) => join(dir, "streaks.json")
+const actualPath = (dir: string, ymd: string) => join(dir, `actual-${ymd}.json`)
+const rulesPath = (dir: string) => join(dir, "rules.json")
+const streaksPath = (dir: string) => join(dir, "streaks.json")
 
-/** $USMAN_DATA, else data/ next to the app or the binary, else ./data. */
 /** Where the data lives, and what finding it did. */
-export interface DataHome {
+interface DataHome {
   dir: string
   /** An older data/ folder that was moved into `dir` this run (a link is left in its place). */
   movedFrom: string | null
@@ -113,18 +112,23 @@ function isOwnFolder(path: string): boolean {
   }
 }
 
-/** Last-modified times of a day's plan, its actual file and streaks.json, so the dashboard can notice outside edits. */
 /** When any data file was last saved: every save renames into the folder, which changes its time. */
 export function dirStamp(dir: string): number {
   return existsSync(dir) ? statSync(dir).mtimeMs : 0
 }
+/** When each file behind a day's screen was last saved, so the dashboard notices outside edits. */
 export function stamp(dir: string, ymd: string): string {
   const t = (p: string) => (existsSync(p) ? statSync(p).mtimeMs : 0)
   return `${t(planPath(dir, ymd))}:${t(streaksPath(dir))}:${t(actualPath(dir, ymd))}:${t(seenPath(dir, ymd))}:${t(rulesPath(dir))}`
 }
 
+/** A data file's JSON. One that can't be read throws a DataError naming the file. */
 function readFile(path: string): unknown {
-  return JSON.parse(readFileSync(path, "utf8"))
+  try {
+    return JSON.parse(readFileSync(path, "utf8"))
+  } catch (err) {
+    throw new DataError(basename(path), `is not valid JSON (${(err as Error).message})`)
+  }
 }
 
 /** Makes a folder only its owner can open (0700), tightening one that already exists. */
@@ -181,7 +185,6 @@ export function checkRow(raw: unknown, where = "row"): Row {
     if (!Number.isInteger(card) || card <= 0) throw new DataError(`${where}.card`, "must be a positive card number")
   }
   const text = (k: string) => (r[k] === undefined || r[k] === null ? undefined : String(r[k]).trim() || undefined)
-  // One literal, every key in the same order, so files and JSON output always list fields alike.
   let event: string | undefined
   if (r.event !== undefined && r.event !== null) {
     // Older files hold a bare HEY event number: it reads as "hey:<number>".
@@ -191,20 +194,19 @@ export function checkRow(raw: unknown, where = "row"): Row {
   }
   if (r.id !== undefined && r.id !== null && (typeof r.id !== "string" || !/^b_[a-z0-9]+$/.test(r.id))) throw new DataError(`${where}.id`, "must be a block id like b_k3x9q2m1ab (set by usman; leave it out for a new block)")
   const id = typeof r.id === "string" ? r.id : undefined
-  if (r.moved !== undefined && r.moved !== null && typeof r.moved !== "boolean") throw new DataError(`${where}.moved`, "must be true or false")
+  const yes = (k: string): boolean => {
+    if (r[k] !== undefined && r[k] !== null && typeof r[k] !== "boolean") throw new DataError(`${where}.${k}`, "must be true or false")
+    return r[k] === true
+  }
   // Only a calendar block can be moved away from its calendar time.
-  const moved = r.moved === true && event !== undefined ? true : undefined
-  if (r.skipped !== undefined && r.skipped !== null && typeof r.skipped !== "boolean") throw new DataError(`${where}.skipped`, "must be true or false")
-  const skipped = r.skipped === true ? true : undefined
-  if (r.missed !== undefined && r.missed !== null && typeof r.missed !== "boolean") throw new DataError(`${where}.missed`, "must be true or false")
-  const missed = r.missed === true && !skipped ? true : undefined
-  if (r.renamed !== undefined && r.renamed !== null && typeof r.renamed !== "boolean") throw new DataError(`${where}.renamed`, "must be true or false")
-  const renamed = r.renamed === true && event !== undefined ? true : undefined
+  const moved = yes("moved") && event !== undefined ? true : undefined
+  const skipped = yes("skipped") ? true : undefined
+  const missed = yes("missed") && !skipped ? true : undefined
+  const renamed = yes("renamed") && event !== undefined ? true : undefined
+  // One literal, every key in the same order, so files and JSON output always list fields alike.
   const row: AllOf<Row> = { start, end, title, kind, cal, lever: text("lever"), card, actual: text("actual"), event, moved, skipped, missed, renamed, why: text("why"), id }
   return row
 }
-
-const byStart = (a: Row, b: Row) => toMin(a.start) - toMin(b.start) || toMin(a.end) - toMin(b.end)
 
 /** An optional one-line text field: trimmed, "" (or null) means unset, anything but text is an error. */
 function optionalText(v: unknown, field: string): string | undefined {
@@ -230,14 +232,14 @@ export function checkPlan(raw: unknown, ymd: string): PlanFile {
   if (p.signalDone !== undefined && p.signalDone !== null && typeof p.signalDone !== "boolean") throw new DataError("plan.signalDone", "must be true or false")
   // Done only means something for a signal that is there.
   const signalDone = p.signalDone === true && signal ? true : undefined
-  // One literal in PlanFile's field order, so Node and the native build list keys alike.
   if (p.removed !== undefined && p.removed !== null && !Array.isArray(p.removed)) throw new DataError("plan.removed", "must be a list of calendar event ids")
   const gone = Array.isArray(p.removed) ? p.removed.map((x) => String(x)) : []
+  // One literal in PlanFile's field order, so Node and the native build list keys alike.
   const plan: AllOf<PlanFile> = { date: ymd, rows, mode, reminder, signal, next, signalDone, removed: gone.length ? gone : undefined }
   return plan
 }
 
-export function checkStreaks(raw: unknown): Streaks {
+function checkStreaks(raw: unknown): Streaks {
   const s = (raw && typeof raw === "object" ? raw : {}) as { levers?: { days?: unknown[] }; habits?: unknown[] }
   const days = (s.levers?.days || []).map((d, i): LeverDay => {
     const x = d as Record<string, unknown>
@@ -270,10 +272,10 @@ export function checkStreaks(raw: unknown): Streaks {
 
 // ---------- what actually happened ----------
 /** Who said a stretch of time went this way. Anything a person or agent wrote beats ActivityWatch. */
-export type Source = "you" | "agent" | "aw"
+type Source = "you" | "agent" | "aw"
 export const SOURCES: Source[] = ["you", "agent", "aw"]
 
-/** A stretch of the day as it really went. Kept apart from the plan, so a HEY sync never touches it. */
+/** A stretch of the day as it really went. Kept apart from the plan, so a calendar sync never touches it. */
 export interface Actual {
   start: string
   end: string
@@ -289,7 +291,7 @@ export function entryOf(e: Actual, p: Partial<Actual> = {}): Actual {
   const out: AllOf<Actual> = { start: p.start ?? e.start, end: p.end ?? e.end, title: p.title ?? e.title, source: p.source ?? e.source, block: "block" in p ? p.block : e.block, why: "why" in p ? p.why : e.why }
   return out
 }
-export interface ActualFile {
+interface ActualFile {
   date: string
   entries: Actual[]
 }
@@ -323,13 +325,7 @@ function checkActualFile(raw: unknown, ymd: string): ActualFile {
 export function readActual(dir: string, ymd: string): ActualFile {
   const path = actualPath(dir, ymd)
   if (!existsSync(path)) return { date: ymd, entries: [] }
-  let raw: unknown
-  try {
-    raw = readFile(path)
-  } catch (err) {
-    throw new DataError(`actual-${ymd}.json`, `is not valid JSON (${(err as Error).message})`)
-  }
-  return checkActualFile(raw, ymd)
+  return checkActualFile(readFile(path), ymd)
 }
 
 export function writeActual(dir: string, file: ActualFile, change: Change): ActualFile {
@@ -389,7 +385,7 @@ export interface SeenFile {
   until: number
   entries: Actual[]
 }
-export const seenPath = (dir: string, ymd: string) => join(dir, `seen-${ymd}.json`)
+const seenPath = (dir: string, ymd: string) => join(dir, `seen-${ymd}.json`)
 /** A day's saved stretches, or null. They can be read again from ActivityWatch, so a broken file is just missing. */
 export function readSeen(dir: string, ymd: string): SeenFile | null {
   const path = seenPath(dir, ymd)
@@ -410,7 +406,7 @@ export function writeSeen(dir: string, file: SeenFile): void {
 
 // ---------- blocks you've had before ----------
 /** What a block of some name was last time: its lane and labels, so a new one doesn't need setting up again. */
-export interface Known {
+interface Known {
   title: string
   kind: Kind
   lever: string | undefined
@@ -470,13 +466,7 @@ export function checkRule(raw: unknown, where = "rule"): NameRule {
 export function readRules(dir: string): NameRule[] {
   const path = rulesPath(dir)
   if (!existsSync(path)) return []
-  let raw: unknown
-  try {
-    raw = readFile(path)
-  } catch (err) {
-    throw new DataError("rules.json", `is not valid JSON (${(err as Error).message})`)
-  }
-  const list = (raw as { rules?: unknown }).rules
+  const list = (readFile(path) as { rules?: unknown }).rules
   if (!Array.isArray(list)) throw new DataError("rules.rules", "must be a list")
   return list.map((r, i) => checkRule(r, `rules[${i}]`))
 }
@@ -494,25 +484,13 @@ export function writeRules(dir: string, rules: NameRule[], change: Change): Name
 export function readPlan(dir: string, ymd: string): PlanFile | null {
   const path = planPath(dir, ymd)
   if (!existsSync(path)) return null
-  let raw: unknown
-  try {
-    raw = readFile(path)
-  } catch (err) {
-    throw new DataError(`plan-${ymd}.json`, `is not valid JSON (${(err as Error).message})`)
-  }
-  return checkPlan(raw, ymd)
+  return checkPlan(readFile(path), ymd)
 }
 
 export function readStreaks(dir: string): Streaks {
   const path = streaksPath(dir)
   if (!existsSync(path)) return { levers: { days: [] }, habits: [] }
-  let raw: unknown
-  try {
-    raw = readFile(path)
-  } catch (err) {
-    throw new DataError("streaks.json", `is not valid JSON (${(err as Error).message})`)
-  }
-  return checkStreaks(raw)
+  return checkStreaks(readFile(path))
 }
 
 /** Dates that have a plan file, oldest first. */
@@ -572,14 +550,14 @@ export function findRow(plan: PlanFile, key: string): number {
 /** A lever day's score from its items: Done 1, Partly 0.5, No 0, averaged. */
 export function scoreItems(items: { name: string; result: Result }[]): number {
   if (!items.length) return 0
-  const v = items.reduce((a, it) => a + (it.result === "Done" ? 1 : it.result === "Partly" ? 0.5 : 0), 0) / items.length
+  const v = items.reduce((a, it) => a + scoreOf(it.result), 0) / items.length
   return Math.round(v * 100) / 100
 }
 
 /**
  * Brings a plan file up to date with fresh calendar events for its day. The calendar owns each event's time,
  * title and calendar; the plan owns what it adds (kind, lever, card, actual). Blocks follow their
- * event by id, so moving or renaming it in HEY moves or renames the block. An event deleted from
+ * event by id, so moving or renaming it in the calendar moves or renames the block. An event deleted from
  * the day takes its block with it, new events join, and blocks with no event (added only to the
  * plan) stay. A block not yet tied to an event is tied to the nearest one with its card, its title
  * or its exact times, once; from then on the id decides.

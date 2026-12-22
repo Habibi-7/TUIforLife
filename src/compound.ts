@@ -1,4 +1,4 @@
-// The compounding curve: every closed day moves a position p by up to 1%.
+// The compounding curve: every day moves a position p by up to 1%.
 // A full day is +1%, a half day is flat, a missed day is -1%. Small, dogged, constant progress
 // over a long time frame is the whole game; the chart puts this week next to what a year of it does.
 import { addDays, scoreOf, type Streaks } from "./model.ts"
@@ -20,7 +20,7 @@ export function gameStart(streaks: Streaks, today: string): string {
   return first
 }
 
-export interface Point {
+interface Point {
   date: string
   /** Days since the start, 1 on the first day. */
   t: number
@@ -68,7 +68,7 @@ export const ideal = (t: number) => 1.01 ** t
 
 /** One line on where the curve is heading, from the last 7 points. */
 export function curveNote(pts: Point[]): string {
-  if (!pts.length) return "Starts with tonight's close."
+  if (!pts.length) return "Starts with your first day."
   const last = pts.slice(-7)
   const before = pts.length > last.length ? pts[pts.length - last.length - 1].p : 1
   const change = last[last.length - 1].p / before - 1
@@ -76,7 +76,7 @@ export function curveNote(pts: Point[]): string {
   if (change < -0.005) {
     const missed = last.filter((x) => x.missed).length
     const pct = Math.abs(change * 100).toFixed(1)
-    return missed ? `Down ${pct}% this week. ${missed} missed close${missed === 1 ? "" : "s"} did it.` : `Down ${pct}% this week. Levers slipped.`
+    return missed ? `Down ${pct}% this week. ${missed} missed day${missed === 1 ? "" : "s"} did it.` : `Down ${pct}% this week. Levers slipped.`
   }
   return `Flat for ${last.length} day${last.length === 1 ? "" : "s"}. Levers are happening at half strength.`
 }

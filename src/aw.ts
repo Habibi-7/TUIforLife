@@ -6,9 +6,9 @@ import { execFile, execFileSync } from "node:child_process"
 import { addDays, blockKey, hm, type Row, toMin, zoned } from "./model.ts"
 import type { Actual, NameRule as Rule } from "./store.ts"
 
-export const AW_URL = "http://localhost:5600/api/0"
+const AW_URL = "http://localhost:5600/api/0"
 
-export interface AwEvent {
+interface AwEvent {
   timestamp: string
   duration: number
   data: { app?: string; title?: string; status?: string; url?: string }
@@ -188,7 +188,7 @@ export function labelOf(app: string, title: string, rules: Rule[], url = ""): st
   return app
 }
 
-/** Words that say what something is about, for telling which planned block a window was. */
+/** Words too vague to say what something is about. */
 const STOP = new Set(["with", "from", "this", "that", "your", "into", "about", "aside", "pinned", "school", "personal", "work", "home", "new", "tab", "untitled", "google", "chrome", "summary", "update", "the", "and", "for", "love", "friends"])
 /** Words too common to name one block: they count while it's planned, not at any hour. */
 const COMMON = new Set(["build", "learn", "read", "reading", "research", "write", "writing", "study", "practice", "project", "meeting", "review", "exam", "paper", "papers", "book", "guide", "full", "start", "plan", "prep", "report", "class", "homework", "lecture", "human", "topics", "lost", "final", "demo", "campus", "timed", "triage", "music", "speaking", "camera", "lunch", "dinner", "brunch", "gym", "workout", "call"])
@@ -196,6 +196,7 @@ const COMMON = new Set(["build", "learn", "read", "reading", "research", "write"
 const TRACKERS = /app\.fizzy\.do|\bfizzy\b|app\.hey\.com|calendar\.google|\bcalendar\b/i
 /** Minutes around a block where its common words still count. */
 const AROUND = 30
+/** The words that say what something is about, for telling which planned block a window was. */
 export function words(s: string): string[] {
   return (s.toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => w.length >= 4 && !STOP.has(w))
 }
