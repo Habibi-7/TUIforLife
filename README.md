@@ -1,5 +1,7 @@
 # usman
 
+![usman in the terminal: a day in lanes, with what really happened on top of the plan](assets/screenshot.png)
+
 Your day on one screen, in the terminal. You plan it, say what really happened, and watch small days add up.
 
 - **Plan:** put blocks on today, like "Run, 17:00-18:00".
