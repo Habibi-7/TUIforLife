@@ -1,9 +1,9 @@
 // Runs the same CLI session under Node (node app.ts) and the native binary (./usman, from
 // npm run build) on two copies of the sample data, and fails unless both give the same output,
 // the same exit codes and the same files. The tests only run under Node; this is what checks
-// the binary people install. Run: npm run build && npm run smoke [-- path/to/binary]
+// the binary people install. It also walks the dashboard through every key in both builds. Run: npm run build && npm run smoke [-- path/to/binary]
 import { spawnSync } from "node:child_process"
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs"
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -80,6 +80,29 @@ node.results.forEach((n, i) => {
 for (const f of new Set([...Object.keys(node.files), ...Object.keys(native.files)])) {
   if (node.files[f] !== native.files[f]) problems.push(`${f}: written differently by Node and native`)
 }
+
+// The dashboard: every key and form (scripts/walk.ts), compiled and under Node, screen by screen.
+const built = mkdtempSync(join(tmpdir(), "usman-walk-build-"))
+const make = spawnSync(join(root, "node_modules", ".bin", "scriptc"), ["build", join(root, "scripts", "walk.ts"), "-o", join(built, "walk")], { cwd: root, encoding: "utf8", timeout: 600000 })
+let screens = 0
+if (make.status !== 0) problems.push(`scripts/walk.ts didn't compile: ${(make.stderr + make.stdout).slice(-600)}`)
+else {
+  const walk = (command: string, args: string[]) => spawnSync(command, args, { cwd: root, encoding: "utf8", timeout: 120000, maxBuffer: 64 << 20 })
+  const a = walk(process.execPath, [join(root, "scripts", "walk.ts")])
+  const b = walk(join(built, "walk"), [])
+  if (a.status !== 0) problems.push(`the dashboard walk failed under Node: ${a.stderr.slice(-600)}`)
+  if (b.status !== 0) problems.push(`the dashboard crashed in the native build: ${b.stderr.slice(0, 600)}`)
+  const [as, bs] = [a.stdout.split("----- "), b.stdout.split("----- ")]
+  screens = as.length - 1
+  const at = as.findIndex((s, i) => s !== bs[i])
+  if (at >= 0) {
+    const [x, y] = [as[at].split("\n"), (bs[at] ?? "").split("\n")]
+    const line = x.findIndex((l, i) => l !== y[i])
+    problems.push(`dashboard screen ${at} (${x[0]}) differs, line ${line}\n    node:   ${x[line]}\n    native: ${y[line] ?? "(nothing)"}`)
+  }
+}
+rmSync(built, { recursive: true, force: true })
+
 const expectFail = session.length - 2
 if (node.results.slice(0, expectFail).some((r) => r.code !== 0)) problems.push(`a command that should succeed failed under Node: ${node.results.filter((r, i) => i < expectFail && r.code !== 0).map((r) => r.args.join(" ")).join("; ")}`)
 if (node.results.slice(expectFail).some((r) => r.code === 0)) problems.push("a command that should fail succeeded")
@@ -88,4 +111,4 @@ if (problems.length) {
   console.error(`native smoke failed (${problems.length}):\n  ${problems.join("\n  ")}`)
   process.exit(1)
 }
-console.log(`native smoke passed: ${session.length} commands, ${Object.keys(node.files).length} files identical under Node and ${binary.replace(root + "/", "")}`)
+console.log(`native smoke passed: ${session.length} commands, ${Object.keys(node.files).length} files and ${screens} dashboard screens identical under Node and ${binary.replace(root + "/", "")}`)

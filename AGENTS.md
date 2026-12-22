@@ -25,6 +25,7 @@ npm run privacy  # no one's data in a tracked file
 | `SC0001 Property 'x' is missing` | A field was added to `Row` or `PlanFile` | Add it to every place listed (the builders and validators), to `usman schema`, and to the Block line in the skill (`docs.test.ts` checks both) |
 | `SC6014` (key order) | An object built in a different key order than its type, or a field assigned afterwards | Build it in one literal, fields in the type's order |
 | `the docs show commands usman doesn't have` | A doc names a command that was renamed or removed | Fix the doc |
+| `the dashboard crashed in the native build` | A key or form works under Node but not compiled, usually an object returned from a closure without its type | Annotate the closure's return type; a new key or form also goes in `scripts/walk.ts` |
 | `native smoke … output differs` | The binary and Node disagree | `npm run check` names the construct; rebuild before trusting a smoke run |
 
 ## Rules no check covers yet

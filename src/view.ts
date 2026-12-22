@@ -159,6 +159,13 @@ export type Selection = { mode: "follow" } | { mode: "pinned"; index: number }
 /** A one-line message in the footer, shown until it expires. */
 type Flash = { text: string; until: number } | null
 
+/** A stretch of what happened, in its lane, with the block it was (`same`) or replaced. */
+interface Happened {
+  e: Actual
+  lane: number
+  planned: Row | null
+  same: boolean
+}
 /** Every key, for ?. */
 const HELP: [string, string][] = [
   ["↑↓  ←→  t", "select a block, change the day, back to today"],
@@ -1112,8 +1119,8 @@ export function createUsman(deps: Deps) {
   }
 
   /** Each stretch of what happened, with the lane of the planned block it overlaps most (else the last). */
-  function placeActual(rows: Row[], g: DayGrid): { e: Actual; lane: number; planned: Row | null; same: boolean }[] {
-    return data().actual.map((e) => {
+  function placeActual(rows: Row[], g: DayGrid): Happened[] {
+    return data().actual.map((e): Happened => {
       const own = blockOf(e, rows)
       const home = own >= 0 ? g.placed.find((pb) => pb.i === own && !pb.actual) : undefined
       if (home) return { e, lane: home.lane, planned: rows[own], same: true }
@@ -1143,7 +1150,7 @@ export function createUsman(deps: Deps) {
    */
   function drawActual(
     frame: Frame,
-    real: { e: Actual; lane: number; planned: Row | null; same: boolean }[],
+    real: Happened[],
     g: DayGrid,
     xs: number[],
     widths: number[],
