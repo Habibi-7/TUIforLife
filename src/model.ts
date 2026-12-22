@@ -47,6 +47,8 @@ export interface Row {
   missed?: boolean
   /** Its title was changed here, not in the calendar: sync keeps it until the calendar has the same one. */
   renamed?: boolean
+  /** The last reason given for it, in your words: why it's on the day, was skipped, or didn't happen. Why it went as it did is on the log entry. */
+  why?: string
   /** Permanent: set when the block is first saved, kept through moves, renames and syncs. */
   id?: string
 }
@@ -74,6 +76,7 @@ export function rowOf<T extends Row>(r: T, p: Partial<Row> = {}): Row {
     skipped: "skipped" in p ? p.skipped : r.skipped,
     missed: "missed" in p ? p.missed : r.missed,
     renamed: "renamed" in p ? p.renamed : r.renamed,
+    why: "why" in p ? p.why : r.why,
     id: "id" in p ? p.id : r.id,
   }
   return out
@@ -289,6 +292,7 @@ export function eventRows(events: CalEvent[], ymd: string): Row[] {
       skipped: undefined,
       missed: undefined,
       renamed: undefined,
+      why: undefined,
       id: undefined,
     }
     rows.push(row)

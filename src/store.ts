@@ -200,7 +200,7 @@ export function checkRow(raw: unknown, where = "row"): Row {
   const missed = r.missed === true && !skipped ? true : undefined
   if (r.renamed !== undefined && r.renamed !== null && typeof r.renamed !== "boolean") throw new DataError(`${where}.renamed`, "must be true or false")
   const renamed = r.renamed === true && event !== undefined ? true : undefined
-  const row: AllOf<Row> = { start, end, title, kind, cal, lever: text("lever"), card, actual: text("actual"), event, moved, skipped, missed, renamed, id }
+  const row: AllOf<Row> = { start, end, title, kind, cal, lever: text("lever"), card, actual: text("actual"), event, moved, skipped, missed, renamed, why: text("why"), id }
   return row
 }
 
@@ -281,10 +281,12 @@ export interface Actual {
   source: Source
   /** The planned block it was (blockKey), or "none" for something unplanned. Left out in older files: then the name decides. */
   block?: string
+  /** Why it happened, or went differently, in your words. */
+  why?: string
 }
 /** The one way to copy an entry, for the same reasons as rowOf. */
 export function entryOf(e: Actual, p: Partial<Actual> = {}): Actual {
-  const out: AllOf<Actual> = { start: p.start ?? e.start, end: p.end ?? e.end, title: p.title ?? e.title, source: p.source ?? e.source, block: "block" in p ? p.block : e.block }
+  const out: AllOf<Actual> = { start: p.start ?? e.start, end: p.end ?? e.end, title: p.title ?? e.title, source: p.source ?? e.source, block: "block" in p ? p.block : e.block, why: "why" in p ? p.why : e.why }
   return out
 }
 export interface ActualFile {
@@ -305,7 +307,8 @@ export function checkActual(raw: unknown, where = "entry"): Actual {
   const source = (r.source ?? "agent") as Source
   if (!SOURCES.includes(source)) throw new DataError(`${where}.source`, `must be one of ${SOURCES.join(", ")}`)
   const block = typeof r.block === "string" && r.block.trim() ? r.block.trim() : undefined
-  const out: AllOf<Actual> = { start, end, title, source, block }
+  const why = typeof r.why === "string" && r.why.trim() ? r.why.trim() : undefined
+  const out: AllOf<Actual> = { start, end, title, source, block, why }
   return out
 }
 

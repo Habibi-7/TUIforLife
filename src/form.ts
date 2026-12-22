@@ -17,7 +17,7 @@ export interface Field {
   hint: string
 }
 export interface Form {
-  what: "new" | "edit" | "log" | "day"
+  what: "new" | "edit" | "log" | "day" | "why"
   title: string
   day: string
   /** The block it's about (blockKey), or "". */

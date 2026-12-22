@@ -83,9 +83,63 @@ test("c asks about each block nobody answered for: y, n, then none left", () => 
   assert.ok(app.find("2 to go."), "undo asks it again")
   app.press("y")
   app.press("n")
+  app.press("enter")
   assert.ok(!app.find("to confirm"))
   const got = cli(d, ["day"]).json.rows.filter((r: Row) => r.kind === "lever" && r.end <= "13:30").map((r: { outcome: string }) => r.outcome)
   assert.deepEqual(got.sort(), ["done", "missed"])
+})
+
+test("why: on a new block, on a log, and asked for after a skip or a no", () => {
+  const { d, app, row } = open()
+  const say = (...parts: string[]) => {
+    for (const p of parts) p === "tab" || p === "enter" ? app.press(p) : app.type(p)
+  }
+  app.press("n")
+  say("Call home", "tab", "16:00-16:30", "tab", "tab", "Mum's birthday", "enter")
+  assert.equal(row("Call home")?.why, "Mum's birthday")
+  assert.ok(app.find("“Mum's birthday”"), "it shows with the block")
+  // x skips at once, then asks; what it was planned for isn't why it was skipped.
+  app.press("x")
+  assert.ok(app.find("Why was it skipped? Call home"))
+  assert.equal(row("Call home")?.skipped, true, "saved before you answer")
+  say("No signal", "enter")
+  assert.deepEqual([row("Call home")?.skipped, row("Call home")?.why], [true, "No signal"])
+  app.press("u")
+  assert.deepEqual([row("Call home")?.skipped, row("Call home")?.why], [undefined, "Mum's birthday"], "one u takes back the skip and its reason")
+  // Enter on an empty line leaves it out.
+  app.press("x")
+  app.press("enter")
+  assert.deepEqual([row("Call home")?.skipped, row("Call home")?.why, app.find("Why was it")], [true, undefined, null])
+  // c: a no asks why, then goes on to the next question.
+  app.press("c")
+  app.press("n")
+  assert.ok(app.find("Why didn't it happen?"))
+  say("Too tired", "enter")
+  assert.ok(app.find("Last one."), "the next question")
+  app.press("y")
+  const rows = cli(d, ["day"]).json.rows
+  assert.deepEqual(rows.filter((r: Row) => r.missed).map((r: Row) => r.why), ["Too tired"])
+  // A log keeps its own reason; w changes it later.
+  const done = rows.find((r: { kind: string; outcome: string }) => r.kind === "lever" && r.outcome === "done")
+  for (let k = 0; k < 20 && !app.find(` ${done.title}  ${done.start}-`); k++) app.press("up")
+  app.press("l")
+  say("tab", "tab", "Easier in the morning", "enter")
+  assert.equal(readActual(d, DAY).entries[0].why, "Easier in the morning")
+  app.press("w")
+  say("Coffee", "enter")
+  assert.equal(readActual(d, DAY).entries[0].why, "Coffee")
+  assert.equal(cli(d, ["log"]).json.events.at(-1).why, "Coffee", "the change log has it too")
+})
+
+test("why from the command line stays with the block and the log", () => {
+  const { d } = open()
+  assert.equal(cli(d, ["add", "Run", "16:00-16:40", "--why", "Restless"]).json.plan.rows.find((r: Row) => r.title === "Run").why, "Restless")
+  cli(d, ["edit", "Run", "17:00-17:40"])
+  assert.equal(readPlan(d, DAY)!.rows.find((r) => r.title === "Run")!.why, "Restless", "a move keeps it")
+  cli(d, ["edit", "Run", "--skip"])
+  assert.equal(readPlan(d, DAY)!.rows.find((r) => r.title === "Run")!.why, undefined, "a skip without a reason has none")
+  cli(d, ["did", "11:00-11:30", "Helped a friend", "--for", "none", "--why", "She moved house"])
+  assert.equal(cli(d, ["day"]).json.unplanned[0].why, "She moved house")
 })
 
 test("a log stays with its block through a rename and a move", () => {

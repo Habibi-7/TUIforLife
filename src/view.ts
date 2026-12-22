@@ -173,6 +173,7 @@ const HELP: [string, string][] = [
   ["l", "log what really happened, and when"],
   ["c", "confirm the ? blocks one by one"],
   ["x", "skip: it couldn't happen, so it doesn't count"],
+  ["w", "why: the reason, for any block (x and a \"no\" ask by themselves)"],
   ["a  v", "what really happened; the flat list"],
   ["m  s", "the day's signal, reminder and mode; signal done or open"],
   ["g  f", "the curve's scale; the card panel"],
@@ -600,7 +601,7 @@ export function createUsman(deps: Deps) {
     say(`Undone: ${last.what}`)
   }
   /** Changes one block in the file (null removes it) and returns it as saved, with its permanent id. */
-  function put(row: Row, patch: Partial<Row> | null): Row {
+  function put(row: Row, patch: Partial<Row> | null, why?: string): Row {
     const f = file()
     const key = blockKey(row)
     const i = f.rows.findIndex((r) => blockKey(r) === key)
@@ -611,7 +612,7 @@ export function createUsman(deps: Deps) {
     else rows.splice(i, 1)
     // A calendar event taken off the day stays off: sync checks this list.
     const removed = !next && row.event !== undefined ? [...(f.removed ?? []), row.event] : f.removed
-    const saved = writePlan(deps.dataDir, planOf(f, { rows, removed }), by("you"))
+    const saved = writePlan(deps.dataDir, planOf(f, { rows, removed }), by("you", why))
     if (!next) return row
     return saved.rows.find((r) => (next.id !== undefined ? r.id === next.id : next.event !== undefined ? r.event === next.event : r.start === next.start && r.title === next.title)) ?? next
   }
@@ -631,8 +632,10 @@ export function createUsman(deps: Deps) {
     const last = Math.max(0, ...written().map((e) => toMin(e.end)).filter((m) => m < now.min))
     return { start: hm(Math.max(last, now.min - (toMin(row.end) - toMin(row.start)), 0)), end: hm(Math.max(1, now.min)) }
   }
+  /** What a block's answer becomes when it did happen: a "skipped" or "not done" goes, with its reason. */
+  const happened = (row: Row): Partial<Row> => ({ missed: undefined, skipped: undefined, why: row.skipped || row.missed ? undefined : row.why })
   function markDone(row: Row): string {
-    const saved = put(row, { missed: undefined, skipped: undefined })
+    const saved = put(row, happened(row))
     const at = doneSpan(row)
     const add = checkActual(entryOf({ start: at.start, end: at.end, title: saved.title, source: "you" }, { block: blockKey(saved) }))
     writeActual(deps.dataDir, { date: st.day, entries: carve(written(), [add]) }, by("you"))
@@ -647,13 +650,17 @@ export function createUsman(deps: Deps) {
     if (v?.state !== "done") return void change(() => markDone(row))
     change(() => {
       if (v.how !== "you") {
-        put(row, { missed: true })
-        return `Not done: ${row.title}.`
+        return notDone(row)
       }
       const is = mine(blockKey(row), row)
       writeActual(deps.dataDir, { date: st.day, entries: written().filter((e) => !is(e)) }, by("you"))
       return `Unmarked ${row.title}.`
     })
+    if (focused()?.missed) openWhy()
+  }
+  function notDone(row: Row): string {
+    put(row, { missed: true, skipped: undefined, why: undefined })
+    return `Not done: ${row.title}.`
   }
   /**
    * x: skips the focused block, or counts it again. A skipped block couldn't happen for a reason
@@ -663,10 +670,11 @@ export function createUsman(deps: Deps) {
     const row = focused()
     if (!row) return
     const skip = !row.skipped
-    change(() => {
-      put(row, { skipped: skip || undefined, missed: undefined })
+    const ok = change(() => {
+      put(row, { skipped: skip || undefined, missed: undefined, why: undefined })
       return skip ? `Skipped ${row.title}: it won't count against the day.` : `${row.title} counts again.`
     })
+    if (ok && skip) openWhy()
   }
   /** D: takes the focused block off the day. */
   function remove() {
@@ -725,13 +733,13 @@ export function createUsman(deps: Deps) {
     if (at === null) for (const r of rows) if (toMin(r.start) < from + 30 && toMin(r.end) > from) from = toMin(r.end)
     from = Math.min(from, 1409)
     st.names = [...known(deps.dataDir, addDays(st.day, 1)).values()].map((k) => k.title)
-    st.form = { what: "new", title: "New block", day: st.day, block: "", at: 0, error: "", fields: [textField("What", "", "→ takes the suggestion"), textField("When", `${hm(from)}-${hm(from + 30)}`, TIMES), choiceField("Lane", LANES, kind, "←→ to change")] }
+    st.form = { what: "new", title: "New block", day: st.day, block: "", at: 0, error: "", fields: [textField("What", "", "→ takes the suggestion"), textField("When", `${hm(from)}-${hm(from + 30)}`, TIMES), choiceField("Lane", LANES, kind, "←→ to change"), textField("Why", "", "optional")] }
   }
   /** e, Enter or a double-click: the focused block's title, time and lane. */
   function openEdit(row: Row) {
     st.names = []
     const lanes = row.kind === "buffer" ? [...LANES, { value: "buffer", label: "Buffer" }] : LANES
-    st.form = { what: "edit", title: `Change ${row.title}`, day: st.day, block: blockKey(row), at: 1, error: "", fields: [textField("What", row.title, ""), textField("When", `${row.start}-${row.end}`, TIMES), choiceField("Lane", lanes, row.kind, "←→ to change")] }
+    st.form = { what: "edit", title: `Change ${row.title}`, day: st.day, block: blockKey(row), at: 1, error: "", fields: [textField("What", row.title, ""), textField("When", `${row.start}-${row.end}`, TIMES), choiceField("Lane", lanes, row.kind, "←→ to change"), textField("Why", row.why ?? "", "optional")] }
   }
   /** l: what really happened. On a block it starts as that block; the last field ties it to another, or to none. */
   function openLog(row: Row | null) {
@@ -743,7 +751,38 @@ export function createUsman(deps: Deps) {
     if (v && v.state === "done" && v.start) when = { start: v.start, end: v.end }
     st.names = [...known(deps.dataDir, addDays(st.day, 1)).values()].map((k) => k.title)
     const blocks: Choice[] = [{ value: "none", label: "nothing planned" }, ...rows.map((r) => ({ value: blockKey(r), label: `${r.start} ${r.title}` }))]
-    st.form = { what: "log", title: "What really happened", day: st.day, block: row ? blockKey(row) : "none", at: 1, error: "", fields: [textField("What", row ? row.title : "", "empty clears that time"), textField("When", `${when.start}-${when.end}`, TIMES), choiceField("Counts for", blocks, row ? blockKey(row) : "none", "←→ to change")] }
+    st.form = { what: "log", title: "What really happened", day: st.day, block: row ? blockKey(row) : "none", at: 1, error: "", fields: [textField("What", row ? row.title : "", "empty clears that time"), textField("When", `${when.start}-${when.end}`, TIMES), choiceField("Counts for", blocks, row ? blockKey(row) : "none", "←→ to change"), textField("Why", (row ? logged(row)[0]?.why : "") ?? "", "optional")] }
+  }
+  /** What you or an agent logged for a block. */
+  const logged = (row: Row): Actual[] => written().filter(mine(blockKey(row), row))
+  /** The reason that goes with a block now: of what happened if it did, else of the block. */
+  const whyOf = (row: Row): string => logged(row).find((e) => e.why)?.why ?? row.why ?? ""
+  /** w, and by itself after a skip or a "no": one line for the reason. Enter on an empty one leaves it out. */
+  function openWhy() {
+    const row = focused()
+    if (!row) return
+    const about = row.skipped ? "Why was it skipped?" : row.missed ? "Why didn't it happen?" : "Why?"
+    st.names = []
+    st.form = { what: "why", title: `${about} ${row.title}`, day: st.day, block: blockKey(row), at: 0, error: "", fields: [textField("Why", whyOf(row), "optional")] }
+  }
+  /** Saves the reason where it belongs. Right after a skip or a "no" it's part of that one step, for u. */
+  function saveWhy(f: Form): boolean {
+    const why = valueOf(f, "Why") || undefined
+    const row = plan().rows.find((r) => blockKey(r) === f.block)
+    if (!row || (why ?? "") === whyOf(row)) return true
+    const answer = st.undo[st.undo.length - 1]
+    const together = answer !== undefined && answer.day === st.day && answer.after === state() && (row.skipped || row.missed) && !row.why
+    const ok = change(() => {
+      const list = logged(row)
+      if (list.length) writeActual(deps.dataDir, { date: st.day, entries: written().map((e) => (list.some((x) => x.start === e.start && x.block === e.block) ? entryOf(e, { why }) : e)) }, by("you", why))
+      else put(row, { why }, why)
+      return why ? `${row.title}: ${why}` : `No reason kept for ${row.title}.`
+    })
+    if (ok && together) {
+      st.undo.pop()
+      answer.after = state()
+    }
+    return ok
   }
   /** m (or s with no signal yet): the day's own lines. */
   function openDay() {
@@ -758,6 +797,10 @@ export function createUsman(deps: Deps) {
     if (!f) return
     if (f.day !== st.day) return void (st.form = null)
     const now = deps.clock()
+    if (f.what === "why") {
+      if (saveWhy(f)) st.form = null
+      return
+    }
     if (f.what === "day") {
       const ok = change(() => {
         const was = file()
@@ -783,22 +826,23 @@ export function createUsman(deps: Deps) {
     if (toMin(t.end) >= 1440 || Number.isNaN(toMin(t.end))) t.end = "23:59"
     if (!title && f.what !== "log") return fail("Give it a name.", 0)
     if (f.what === "log" && st.day === now.ymd && toMin(t.end) > now.min) return fail(`That hasn't happened yet: it's ${hm(now.min)}.`, 1)
+    const why = valueOf(f, "Why") || undefined
     const ok = change(() => {
-      if (f.what === "log") return saveLog(title, t, valueOf(f, "Counts for"))
+      if (f.what === "log") return saveLog(title, t, valueOf(f, "Counts for"), why)
       const kind = valueOf(f, "Lane") as Kind
       if (f.what === "edit") {
         if (!row) throw new Error("that block is gone")
         const time = t.start !== row.start || t.end !== row.end
-        const saved = put(row, { title, kind, start: t.start, end: t.end, moved: (row.event !== undefined && time) || row.moved, renamed: (row.event !== undefined && title !== row.title) || row.renamed })
+        const saved = put(row, { title, kind, start: t.start, end: t.end, moved: (row.event !== undefined && time) || row.moved, renamed: (row.event !== undefined && title !== row.title) || row.renamed, why }, why !== row.why ? why : undefined)
         st.data = null
         follow(blockKey(saved))
         return `${title}: ${t.start}-${t.end}.${row.event !== undefined && time ? " Kept here; your calendar still has the old time." : ""}`
       }
       const before = [...known(deps.dataDir, addDays(st.day, 1)).values()].find((k) => k.title === title)
       const base = file()
-      const add = checkRow({ start: t.start, end: t.end, title, kind, lever: kind === "lever" ? before?.lever : undefined, card: before?.card })
+      const add = checkRow({ start: t.start, end: t.end, title, kind, lever: kind === "lever" ? before?.lever : undefined, card: before?.card, why })
       const had = base.rows.map((r) => r.id)
-      const saved = writePlan(deps.dataDir, planOf(base, { rows: [...base.rows, add] }), by("you"))
+      const saved = writePlan(deps.dataDir, planOf(base, { rows: [...base.rows, add] }), by("you", why))
       const made = saved.rows.find((r) => r.title === title && r.start === t.start && !had.includes(r.id))
       st.data = null
       if (made) follow(blockKey(made))
@@ -807,7 +851,7 @@ export function createUsman(deps: Deps) {
     if (ok) st.form = null
     else fail(st.flash ? st.flash.text : "Couldn't save it.", f.at)
   }
-  function saveLog(title: string, t: { start: string; end: string }, to: string): string {
+  function saveLog(title: string, t: { start: string; end: string }, to: string, why: string | undefined): string {
     const clear = entryOf({ start: t.start, end: t.end, title: "", source: "you" }, { block: "none" })
     if (!title) {
       writeActual(deps.dataDir, { date: st.day, entries: carve(written(), [clear]) }, by("you"))
@@ -818,9 +862,9 @@ export function createUsman(deps: Deps) {
     // Logging a block again corrects it: the time it had before goes.
     const is = row ? mine(blockKey(row), row) : () => false
     const rest = written().filter((e) => !is(e))
-    const block = row ? blockKey(put(row, { missed: undefined, skipped: undefined })) : "none"
-    const add = checkActual(entryOf({ start: t.start, end: t.end, title, source: "you" }, { block }))
-    writeActual(deps.dataDir, { date: st.day, entries: carve(rest, [add]) }, by("you"))
+    const block = row ? blockKey(put(row, happened(row))) : "none"
+    const add = checkActual(entryOf({ start: t.start, end: t.end, title, source: "you" }, { block, why }))
+    writeActual(deps.dataDir, { date: st.day, entries: carve(rest, [add]) }, by("you", why))
     return `Logged ${title}, ${t.start}-${t.end}${row ? "" : ", unplanned"}.`
   }
   /** Keys while the form is open. A known name brings its lane and length; changing what a log counts for brings its name. */
@@ -829,7 +873,7 @@ export function createUsman(deps: Deps) {
     if (!f) return false
     const [what, , last] = f.fields
     const titleBefore = what.text
-    const pickBefore = last.pick
+    const pickBefore = last ? last.pick : 0
     const did = formKey(f, key, st.names)
     if (did === "cancel") st.form = null
     else if (did === "save") saveForm()
@@ -887,10 +931,7 @@ export function createUsman(deps: Deps) {
     if (key.name === "escape" || ch === "q" || !row) st.asking = null
     else if (ch === "y" || ch === "d" || key.name === "enter") change(() => markDone(row))
     else if (ch === "n")
-      change(() => {
-        put(row, { missed: true })
-        return `Not done: ${row.title}.`
-      })
+      void (change(() => notDone(row)) && openWhy())
     else if (ch === "x") toggleSkip()
     else if (ch === "l") openAt(() => openLog(row))
     else if (ch === " " || key.name === "tab" || key.name === "right") st.asking?.shift()
@@ -1445,6 +1486,8 @@ export function createUsman(deps: Deps) {
             : v.state === "missed" ? "✗ not done" : "– skipped"
       x = text(frame, x + 2, r.y, said, { fg: m.fg }, clip)
     }
+    const why = whyOf(row)
+    if (why) x = text(frame, x + 2, r.y, `“${why}”`, S.primary, clip)
     if (row.card) text(frame, x + 2, r.y, cardUrl(row.card) ?? `card #${row.card}`, S.faint, clip)
   }
 
@@ -1482,7 +1525,7 @@ export function createUsman(deps: Deps) {
     }
     let help: [string, string][] = [["↑↓", "select"], ["←→", "day"], ["n", "new"], ["e", "edit"], ["d", "done"], ["l", "log"], ["c", "confirm"], ["x", "skip"], ["D", "delete"], ["u", "undo"], ["1-4", "lane"], ["a", st.layout === "actual" ? "plan" : "actual"], ["?", "all keys"], ["q", "quit"]]
     const row = focused()
-    if (st.form) help = [["⏎", "save"], ["tab", "next field"], ["←→", "change"], ["esc", "cancel"]]
+    if (st.form) help = st.form.what === "why" ? [["⏎", "save, or leave it empty"]] : [["⏎", "save"], ["tab", "next field"], ["←→", "change"], ["esc", "cancel"]]
     else if (st.asking && row) {
       // The question takes the footer: what's asked, and where you were then.
       const v = verdictsFor(st.day)[p.rows.indexOf(row)]
@@ -1541,9 +1584,10 @@ export function createUsman(deps: Deps) {
           if (whole) end = text(frame, end, y, truncate(whole.slice(x.text.length), Math.max(0, r.x + r.columns - end)), { fg: TXT.faint, bg })
         }
       }
+      if (!on && x.hint === "optional" && !x.text) text(frame, vx, y, x.hint, { fg: TXT.faint, bg })
       if (on && x.hint && end + 3 + x.hint.length <= r.x + r.columns) text(frame, r.x + r.columns - x.hint.length, y, x.hint, { fg: TXT.faint, bg })
     })
-    text(frame, r.x, r.y + r.rows - 1, truncate(f.error || "⏎ save   tab next   esc cancel", r.columns), { fg: f.error ? RED : TXT.faint, bg })
+    text(frame, r.x, r.y + r.rows - 1, truncate(f.error || (f.what === "why" ? "⏎ save, or leave it empty" : "⏎ save   tab next   esc cancel"), r.columns), { fg: f.error ? RED : TXT.faint, bg })
   }
   function drawHelpBox(frame: Frame) {
     const r = box(frame, 76, HELP.length + 4, "Keys")
@@ -1658,6 +1702,7 @@ export function createUsman(deps: Deps) {
     else if (ch === "d") toggleDone()
     else if (ch === "x") toggleSkip()
     else if (ch === "m") openDay()
+    else if (ch === "w") openWhy()
     else if (ch === "n") openAt(() => openNew())
     else if (ch === "e" || key.name === "enter") {
       const row = focused()

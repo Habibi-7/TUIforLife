@@ -109,6 +109,7 @@ interface DayRow {
   skipped: boolean | undefined
   missed: boolean | undefined
   renamed: boolean | undefined
+  why: string | undefined
   id: string | undefined
   minutes: number
   url: string | undefined
@@ -160,6 +161,7 @@ function dayView(io: Io, ymd: string) {
         skipped: r.skipped,
         missed: r.missed,
         renamed: r.renamed,
+        why: r.why,
         id: r.id,
         minutes: toMin(r.end) - toMin(r.start),
         url: r.card ? cardUrl(r.card) : undefined,
@@ -207,11 +209,16 @@ function look(io: Io, ymd: string): void {
 const asRow = (r: DayRow): Row => rowOf(r)
 
 const SIGN: Record<Verdict["state"], string> = { done: "✓", missed: "✗", skipped: "–", ask: "?", ahead: " " }
+/** The reasons given, once each. */
+const because = (whys: (string | undefined)[]): string => {
+  const said = whys.filter((w, i): w is string => !!w && whys.indexOf(w) === i)
+  return said.length ? `  why: ${said.join("; ")}` : ""
+}
 /** A day's line for a block: its sign, and the real time when it wasn't the planned one. */
 function dayLine(r: DayRow): string {
   const at = r.happened.filter((e) => e.source !== "aw" || r.how === "seen")
   const real = at.length && (at[0].start !== r.start || at[at.length - 1].end !== r.end) ? `  → ${at.map((e) => `${e.start}-${e.end}`).join(", ")}` : ""
-  return `${r.how === "usual" ? "≈" : r.outcome === "ask" && r.kind !== "lever" && r.kind !== "habit" ? " " : SIGN[r.outcome]} ${rowLine(r.n, asRow(r), r.state)}${real}`
+  return `${r.how === "usual" ? "≈" : r.outcome === "ask" && r.kind !== "lever" && r.kind !== "habit" ? " " : SIGN[r.outcome]} ${rowLine(r.n, asRow(r), r.state)}${real}${because([...at.map((e) => e.why), r.why])}`
 }
 
 function rowLine(n: number, r: Row, state = ""): string {
@@ -555,7 +562,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
     run: (a, io) => {
       const d = dayView(io, day(a.pos[0], io.clock()))
       const head = `${d.label}  ${d.mode ?? ""}  (${d.source === "plan" ? "plan file" : d.source === "calendar-cache" ? "from cached calendar events" : "nothing planned"})`
-      return { data: d, text: [head, signalLine(d.signal, d.next, d.signalStatus), ...d.rows.map(dayLine), ...d.unplanned.filter((e) => e.source !== "aw").map((e) => `+     ${e.start}-${e.end}  unplanned  ${e.title}`), d.reminder ? `◆ ${d.reminder}` : ""].filter(Boolean).join("\n") }
+      return { data: d, text: [head, signalLine(d.signal, d.next, d.signalStatus), ...d.rows.map(dayLine), ...d.unplanned.filter((e) => e.source !== "aw").map((e) => `+     ${e.start}-${e.end}  unplanned  ${e.title}${because([e.why])}`), d.reminder ? `◆ ${d.reminder}` : ""].filter(Boolean).join("\n") }
     },
   },
   did: {
@@ -579,7 +586,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       let old = readActual(io.dataDir, ymd).entries
       const link = (e: Actual): Actual => {
         const i = target >= 0 ? target : to === "none" ? -1 : blockOf(e, rows)
-        return entryOf(e, { block: i >= 0 ? blockKey(rows[i]) : "none" })
+        return entryOf(e, { block: i >= 0 ? blockKey(rows[i]) : "none", why: who.why })
       }
       if (SPAN.test(rest[0])) {
         if (rest.length % 2) throw new UsageError('give SPAN TITLE pairs, e.g. 11:00-11:30 "Campus Job"')
@@ -593,13 +600,13 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
         const over = ymd < now.ymd || toMin(r.end) <= now.min
         if (rest.length === 1 && !over && toMin(r.start) >= now.min) throw new UsageError(`${r.title} is planned for ${r.start}; say when you did it: usman did "${rest[0]}" HH:MM-now`)
         const [start, end] = rest.length === 2 ? span(rest[1], now) : [r.start, over ? r.end : hm(now.min)]
-        add.push(entryOf(checkActual({ start, end, title: r.title, source }), { block: blockKey(r) }))
+        add.push(entryOf(checkActual({ start, end, title: r.title, source }), { block: blockKey(r), why: who.why }))
         // Saying it again corrects it: the time it had before goes.
         old = old.filter((e) => e.source === "aw" || blockOf(e, rows) !== rows.indexOf(r))
       }
       // Saying it happened takes back an earlier "skipped" or "didn't happen".
       const hit = (r: Row) => add.some((e) => e.block === blockKey(r))
-      if (rows.some((r) => hit(r) && (r.skipped || r.missed))) writePlan(io.dataDir, planOf(plan, { rows: rows.map((r) => (hit(r) ? rowOf(r, { skipped: undefined, missed: undefined }) : r)) }), who)
+      if (rows.some((r) => hit(r) && (r.skipped || r.missed))) writePlan(io.dataDir, planOf(plan, { rows: rows.map((r) => (hit(r) ? rowOf(r, { skipped: undefined, missed: undefined, why: r.skipped || r.missed ? undefined : r.why }) : r)) }), who)
       writeActual(io.dataDir, { date: ymd, entries: carve(old, add) }, who)
       const lines = add.map((e) => {
         const i = blockOf(e, loadPlan(io.dataDir, ymd, events).plan.rows)
@@ -691,7 +698,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
     },
   },
   add: {
-    usage: "usman add [DATE] NAME SPAN [--lane fixed|lever|habit|life] [--lever LABEL] [--card N] [--cal CAL]",
+    usage: "usman add [DATE] NAME SPAN [--lane fixed|lever|habit|life] [--lever LABEL] [--card N] [--cal CAL] [--why TEXT]",
     summary: 'Add a block: add "Run" 17:00-18:00, add tomorrow "Deep work" 09:00-10:30 --lane lever. Without --lane it goes where that name went last time, else to levers. (--title, --start, --end and --kind work too.)',
     run: (a, io) => {
       const { ymd, rest } = dated(a, io)
@@ -701,7 +708,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       const before = known(io.dataDir, addDays(ymd, 1)).get(nameOf(String(given.title ?? name)))
       const [start, end] = at ? span(at, io.clock()) : [undefined, undefined]
       if (!at && given.start === undefined) throw new UsageError('when? usman add "Run" 17:00-18:00')
-      const raw = { title: name || undefined, start, end, kind: before?.kind ?? "lever", lever: before?.lever, card: before?.card, ...given }
+      const raw = { title: name || undefined, start, end, kind: before?.kind ?? "lever", lever: before?.lever, card: before?.card, why: flag(a, "why"), ...given }
       return editPlan(io, a, ymd, (p) => {
         const row = checkRow(raw)
         p.rows.push(row)
@@ -710,8 +717,8 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
     },
   },
   edit: {
-    usage: "usman edit [DATE] BLOCK [SPAN] [--title TEXT] [--lane fixed|lever|habit|life] [--lever ..] [--card ..] [--cal ..] [--skip | --missed] [--clear FIELD]",
-    summary: "Change a block, found by name, start time or #position: edit Run 18:00-19:00. --skip: it couldn't happen (gym closed), so it doesn't count. --missed: it didn't happen. A calendar block keeps its new time or title here until the calendar has the same one. --clear unsets lever, card, cal, actual, skipped, missed, or moved/renamed (back to the calendar's).",
+    usage: "usman edit [DATE] BLOCK [SPAN] [--title TEXT] [--lane fixed|lever|habit|life] [--lever ..] [--card ..] [--cal ..] [--skip | --missed] [--why TEXT] [--clear FIELD]",
+    summary: "Change a block, found by name, start time or #position: edit Run 18:00-19:00. --skip: it couldn't happen (gym closed), so it doesn't count. --missed: it didn't happen. --why keeps the reason with the block. A calendar block keeps its new time or title here until the calendar has the same one. --clear unsets lever, card, cal, actual, skipped, missed, why, or moved/renamed (back to the calendar's).",
     run: (a, io) => {
       const { ymd, rest } = dated(a, io)
       const key = rest[0]
@@ -740,8 +747,11 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           merged.missed = true
           merged.skipped = undefined
         }
+        // The reason it was planned isn't the reason it was skipped, so a new answer drops the old one.
+        const answered = (p.rows[i].skipped !== merged.skipped && has(a, "skip")) || (p.rows[i].missed !== merged.missed && has(a, "missed"))
+        merged.why = flag(a, "why") ?? (answered ? undefined : was.why)
         for (const f of a.flags.clear || []) {
-          if (!["lever", "card", "cal", "actual", "moved", "skipped", "missed", "renamed"].includes(f)) throw new UsageError(`--clear takes lever, card, cal, actual, skipped, missed, moved or renamed, not ${f}`)
+          if (!["lever", "card", "cal", "actual", "moved", "skipped", "missed", "renamed", "why"].includes(f)) throw new UsageError(`--clear takes lever, card, cal, actual, skipped, missed, why, moved or renamed, not ${f}`)
           delete merged[f]
         }
         p.rows[i] = checkRow(merged)
@@ -881,6 +891,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           skipped: "true when it couldn't happen for a reason outside the plan: left out of the day's score (edit --skip, or x on the dashboard)",
           missed: "true when the person said it didn't happen (edit --missed): no evidence overrides it and it isn't asked about",
           renamed: "true when its title was changed here and the calendar still has another: sync keeps this title until they match",
+          why: "the last reason given for the block (--why on add or edit): why it was planned, skipped or missed",
         },
         config: {
           file: "<data folder>/config.json, readable only by you (0600). Change it with usman init, usman config set, usman calendar add/rm",
@@ -907,7 +918,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
         },
         actual: {
           file: "<data folder>/actual-YYYY-MM-DD.json",
-          entries: [{ start: "HH:MM", end: "HH:MM, after start", title: "text", source: SOURCES, block: "the id of the block it was, or none; set by usman did" }],
+          entries: [{ start: "HH:MM", end: "HH:MM, after start", title: "text", source: SOURCES, block: "the id of the block it was, or none; set by usman did", why: "the reason given with usman did --why" }],
           note: "What really happened, apart from the plan. Write it with usman did. The newest wins where two overlap, except that two planned blocks can both be done in the same hour.",
         },
         seen: {

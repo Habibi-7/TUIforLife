@@ -88,6 +88,7 @@ Add `--json` for one JSON object on stdout. Exit codes: 0 ok, 1 runtime error, 2
 | d | Done; again takes it back |
 | l | Log what really happened, and when: on a block, or anything unplanned |
 | c | Confirm the ? blocks one by one: y yes, n no, l at another time, x couldn't, space later |
+| w | Why: the reason, in your words, for the selected block. It's also an optional line when you add, edit or log; x and a "no" ask for it by themselves (Enter leaves it empty) |
 | x | Skip: it couldn't happen (gym closed), so it doesn't count; again counts it again |
 | ← / → / t | Previous day / next day / today |
 | ↑ / ↓ or k / j | Select a block, in time order across lanes |
@@ -172,6 +173,7 @@ On a day without a plan file, calendar events become read-only rows in their cal
 - `lever` (optional): the lever's name, shown beside the title.
 - `card` (optional): a card or task number. `o` opens `cardsUrl` with the number in place of `{n}`.
 - `actual` (optional): what really happened, shown in the ACTUAL lane at the block's start.
+- `why` (optional): the last reason given for the block: why it was planned, skipped or missed. What you log has its own `why`.
 - `event` (optional): the calendar event the block mirrors (`hey:123`, `ics:School:…`). Set by the sync; don't write it by hand. Older files with a bare number read as `hey:<number>`.
 
 Your calendar is the source of truth for times and titles. Each fetch (on start, on r, every 5 minutes, or `usman sync`) rewrites the day's plan file to match it: blocks follow their event by its id (`event`), so a moved or renamed event moves or renames its block and keeps its lever, kind, card and actual; new events join, in the lane that name had last; deleted ones go. What you changed here wins: a block you moved, renamed or took off stays that way (`moved`, `renamed`, and the day's `removed` list). Blocks with no `event` exist only in the plan and stay until you remove them, and so do blocks from a calendar you disconnected.

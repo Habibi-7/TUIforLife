@@ -1,6 +1,8 @@
 // The dashboard drawn headlessly as plain text: the one renderer behind the snapshot test,
 // npm run snap (rewrite the snapshots) and npm run see (look at a screen without saving it).
 // The calendars and cards are stubbed and ActivityWatch is off, so it runs offline and the same everywhere.
+import { cpSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createTestApp } from "tui"
 import { TEST_CONFIG, quiet } from "./setup.ts"
@@ -15,8 +17,11 @@ export const snapshotFile = (columns: number, rows: number): string => join(SNAP
 
 /** The example data at `columns`×`rows` after pressing `keys`, trailing spaces trimmed. */
 export function renderScreen(columns: number, rows: number, keys: string[] = [], now = "2026-12-09T13:30"): string {
+  // Some keys save, so they get a copy: the example data stays as it is.
+  const dataDir = mkdtempSync(join(tmpdir(), "usman-screen-"))
+  cpSync(join(root, "examples", "data"), dataDir, { recursive: true })
   const usman = createUsman({
-    dataDir: join(root, "examples", "data"),
+    dataDir,
     assetsDir: join(root, "assets"),
     clock: makeClock(now),
     config: TEST_CONFIG,
@@ -26,5 +31,7 @@ export function renderScreen(columns: number, rows: number, keys: string[] = [],
   })
   const app = createTestApp({ columns, rows, view: usman.view, keys: usman.keys })
   for (const k of keys) app.press(k)
-  return app.screen().map((l) => l.replace(/\s+$/, "")).join("\n") + "\n"
+  const out = app.screen().map((l) => l.replace(/\s+$/, "")).join("\n") + "\n"
+  rmSync(dataDir, { recursive: true, force: true })
+  return out
 }

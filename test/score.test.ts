@@ -93,6 +93,7 @@ test("dashboard: d on a lever raises today's score at once; x skips a block and 
   app.press("up") // → Lunch
   app.press("up") // → Library Job: weekly report
   app.press("x")
+  app.press("enter") // no reason
   must(app.find("levers 100%"), "levers 100% after x on the report")
   const report = must(readPlan(dir, "2026-12-09")?.rows.find((r) => r.title === "Library Job: weekly report"), "the report block")
   assert.equal(report.skipped, true)

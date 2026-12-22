@@ -646,7 +646,7 @@ test("log: every change is an event with who, why, real time, and raw before/aft
   cli(d, ["did", "today", "11:00-11:30", "Library Job", "--source", "you", "--why", "Only had half an hour"])
   const did = readLog(d).at(-1)!
   assert.deepEqual([did.who, did.what, did.why], ["you", "actual", "Only had half an hour"])
-  assert.deepEqual(did.changes[0].after, { start: "11:00", end: "11:30", title: "Library Job", source: "you", block: readPlan(d, "2026-12-09")!.rows.find((r) => r.start === "11:00")!.id })
+  assert.deepEqual(did.changes[0].after, { start: "11:00", end: "11:30", title: "Library Job", source: "you", block: readPlan(d, "2026-12-09")!.rows.find((r) => r.start === "11:00")!.id, why: "Only had half an hour" })
   const text = cli(d, ["log", "today"]).json.events.length
   assert.equal(text, readLog(d).filter((x) => x.day === "2026-12-09").length)
 
@@ -699,7 +699,7 @@ test("log: the first saved plan is kept; HEY syncs log as sync and keep ids; das
 
 test("rowOf and planOf copy every field in file order; a patch replaces, and undefined clears", () => {
   const r: Row = { start: "09:00", end: "10:00", title: "Deep work", kind: "lever", lever: "Build", card: 33, event: "hey:1", moved: true, id: "b_abc" }
-  const ROW_ORDER = ["start", "end", "title", "kind", "cal", "lever", "card", "actual", "event", "moved", "skipped", "missed", "renamed", "id"]
+  const ROW_ORDER = ["start", "end", "title", "kind", "cal", "lever", "card", "actual", "event", "moved", "skipped", "missed", "renamed", "why", "id"]
   const same = rowOf(r)
   assert.notEqual(same, r, "a new object")
   assert.deepEqual(Object.keys(same), ROW_ORDER)
