@@ -1,0 +1,154 @@
+// Using it by hand and knowing by itself: adding, changing, removing and logging from the
+// screen, undo, the questions, and what counts as proof that a block happened.
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { cpSync, mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createTestApp } from "tui"
+import { TEST_CONFIG, fetched, heyEvent, must } from "./setup.ts"
+import { runCli } from "../src/cli.ts"
+import { AWAY, blockOf, judge, learn, type Trust } from "../src/happened.ts"
+import { makeClock, rowOf, type Row } from "../src/model.ts"
+import { type Actual, readActual, readPlan, type SeenFile, syncPlanFile } from "../src/store.ts"
+import { createUsman } from "../src/view.ts"
+
+const DAY = "2026-12-09"
+function open(clock = `${DAY}T13:30`) {
+  const d = mkdtempSync(join(tmpdir(), "usman-hands-"))
+  cpSync(join(import.meta.dirname, "..", "examples", "data"), d, { recursive: true })
+  const usman = createUsman({ dataDir: d, clock: makeClock(clock), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
+  return { d, usman, app, row: (title: string) => readPlan(d, DAY)!.rows.find((r) => r.title === title) }
+}
+function cli(d: string, line: string[]) {
+  let out = ""
+  const code = runCli([...line, "--json"], { dataDir: d, clock: makeClock(`${DAY}T13:30`), out: (s) => (out += s), err: () => {}, stdin: () => "" })
+  return { code, json: JSON.parse(out) }
+}
+
+test("n adds a block by hand; u takes it back", () => {
+  const { app, row } = open()
+  app.press("n")
+  assert.ok(app.find("New block"))
+  app.type("Call home")
+  app.press("tab")
+  app.type("16:00-16:30")
+  app.press("enter")
+  assert.deepEqual([row("Call home")?.start, row("Call home")?.end], ["16:00", "16:30"])
+  assert.ok(app.find("Call home  16:00-16:30"), "it's selected")
+  app.press("u")
+  assert.equal(row("Call home"), undefined)
+})
+
+test("one key each: move, resize, lane, delete, and undo in order", () => {
+  const { app, row } = open()
+  const t = "Calculus exam prep"
+  app.press(".")
+  assert.deepEqual([row(t)!.start, row(t)!.end], ["13:35", "14:35"])
+  app.press("=")
+  assert.equal(row(t)!.end, "14:50")
+  app.press("3")
+  assert.equal(row(t)!.kind, "habit")
+  app.press("D")
+  assert.equal(row(t), undefined)
+  for (let k = 0; k < 4; k++) app.press("u")
+  assert.deepEqual([row(t)!.start, row(t)!.end, row(t)!.kind], ["13:20", "14:20", "lever"])
+})
+
+test("l logs the real time of a block, whatever it was called; logging again corrects it", () => {
+  const { d, app, row } = open()
+  app.press("up")
+  assert.ok(app.find("Usman project  12:45-13:20"))
+  for (const time of ["09:00-09:40", "09:10-09:50"]) {
+    app.press("l")
+    app.type(time)
+    app.press("enter")
+  }
+  const mine = readActual(d, DAY).entries
+  assert.deepEqual(mine.map((e) => [e.start, e.end, e.block]), [["09:10", "09:50", row("Usman project")!.id]])
+  const seen = cli(d, ["day"]).json.rows.find((r: Row) => r.title === "Usman project")
+  assert.deepEqual([seen.outcome, seen.happened[0].start], ["done", "09:10"], "the plan keeps 12:45, the log says when")
+})
+
+test("c asks about each block nobody answered for: y, n, then none left", () => {
+  const { d, app } = open()
+  assert.ok(app.find("? 2 to confirm: press c"))
+  app.press("c")
+  assert.ok(app.find("Did you do "))
+  assert.ok(app.find("2 to go."))
+  app.press("y")
+  assert.ok(app.find("Last one."))
+  app.press("u")
+  assert.ok(app.find("2 to go."), "undo asks it again")
+  app.press("y")
+  app.press("n")
+  assert.ok(!app.find("to confirm"))
+  const got = cli(d, ["day"]).json.rows.filter((r: Row) => r.kind === "lever" && r.end <= "13:30").map((r: { outcome: string }) => r.outcome)
+  assert.deepEqual(got.sort(), ["done", "missed"])
+})
+
+test("a log stays with its block through a rename and a move", () => {
+  const { d } = open()
+  assert.equal(cli(d, ["did", "Usman project", "09:00-09:30"]).code, 0)
+  assert.equal(cli(d, ["edit", "Usman project", "13:00-13:20", "--title", "Dashboard"]).code, 0)
+  const r = cli(d, ["day"]).json.rows.find((x: Row) => x.title === "Dashboard")
+  assert.deepEqual([r.outcome, r.happened.length], ["done", 1])
+  // --missed overrules it.
+  assert.equal(cli(d, ["edit", "Dashboard", "--missed"]).code, 0)
+  assert.equal(cli(d, ["day"]).json.rows.find((x: Row) => x.title === "Dashboard").outcome, "missed")
+})
+
+test("two blocks of one name: a log answers only for the nearest", () => {
+  const rows = [rowOf({ start: "09:00", end: "10:00", title: "Report", kind: "lever" }), rowOf({ start: "18:00", end: "19:00", title: "Report", kind: "lever" })]
+  assert.equal(blockOf({ start: "17:30", end: "18:10", title: "Report", source: "you" }, rows), 1)
+  assert.equal(blockOf({ start: "09:00", end: "10:00", title: "Report", source: "you", block: "none" }, rows), -1, "said to be unplanned")
+})
+
+// A day where the computer was on until 17:00 and again from 18:00.
+const saw = (more: Actual[] = []): SeenFile => ({ date: DAY, until: 1440, entries: [{ start: "16:00", end: "17:00", title: "Mail", source: "aw" }, ...more, { start: "18:00", end: "19:00", title: "Mail", source: "aw" }] })
+const LATE = makeClock("2026-12-10T09:00")()
+
+test("the computer settles a block only when it saw at least half of it", () => {
+  const rows = [rowOf({ start: "17:00", end: "18:00", title: "Report", kind: "lever" })]
+  const at = (end: string) => judge({ date: DAY, rows, entries: [], seen: saw([{ start: "17:00", end, title: "Docs", source: "aw", block: "17:00 Report" }]) }, LATE)[0]
+  assert.deepEqual([at("17:30").state, at("17:30").how], ["done", "seen"])
+  assert.equal(at("17:20").state, "ask", "too little is a question, not a no")
+})
+
+test("after three yeses in the same place a block is assumed done; one no brings the question back", () => {
+  const rows = [rowOf({ start: "17:00", end: "18:00", title: "Run", kind: "habit" })]
+  const trust: Trust = new Map()
+  const day = { date: DAY, rows, entries: [] as Actual[], seen: saw() }
+  const yes = { ...day, entries: [{ start: "17:00", end: "18:00", title: "Run", source: "you" as const }] }
+  for (let k = 0; k < 3; k++) {
+    assert.equal(judge(day, LATE, trust)[0].state, "ask")
+    learn(yes, judge(yes, LATE, trust), trust)
+  }
+  const v = judge(day, LATE, trust)[0]
+  assert.deepEqual([v.state, v.how, v.place], ["done", "usual", AWAY])
+  const no = { ...day, rows: [rowOf(rows[0], { missed: true })] }
+  learn(no, judge(no, LATE, trust), trust)
+  assert.equal(judge(day, LATE, trust)[0].state, "ask")
+})
+
+test("a calendar block taken off the day stays off; a renamed one keeps its name", () => {
+  const events = [heyEvent(1, "Standup", "14:00", "14:30"), heyEvent(2, "Lunch", "17:00", "17:30")]
+  const { d } = open()
+  syncPlanFile(d, DAY, events)
+  assert.equal(cli(d, ["rm", "Standup"]).code, 0)
+  const lunch = readPlan(d, DAY)!.rows.find((r) => r.event === "hey:2")!
+  assert.equal(cli(d, ["edit", lunch.start, "--title", "Lunch with Kim"]).code, lunch.start === "12:05" ? 3 : 0)
+  syncPlanFile(d, DAY, events)
+  const after = readPlan(d, DAY)!
+  assert.ok(!after.rows.some((r) => r.event === "hey:1"))
+  assert.equal(after.rows.find((r) => r.event === "hey:2")!.title, "Lunch with Kim")
+})
+
+test("a new calendar block goes to the lane that name had before", () => {
+  const { d } = open()
+  assert.equal(cli(d, ["add", "Guitar", "15:55-16:20", "--lane", "habit"]).code, 0)
+  const next = { ...heyEvent(9, "Guitar", "21:00", "21:30"), starts_at: "2026-12-10T21:00:00Z", ends_at: "2026-12-10T21:30:00Z" }
+  syncPlanFile(d, "2026-12-10", [next], undefined, true)
+  assert.equal(must(readPlan(d, "2026-12-10"), "the new day").rows[0].kind, "habit")
+})

@@ -1,25 +1,26 @@
-// usman's command line: read and change the plan, close a day, log habits, read the score.
-// Built for agents as much as people: every command takes --json and then prints exactly one
+// usman's command line: read and change the plan, say what got done, read the score.
+// Built for people and agents alike: blocks go by name, and every command takes --json and then prints exactly one
 // JSON object to stdout ({"ok": true, ...} or {"ok": false, "error": ...}). Exit codes:
 // 0 ok, 1 runtime error, 2 bad usage, 3 the data broke a rule (nothing was written).
 // Only `usman sync` and `usman doctor` read the calendars (read-only); nothing writes to them.
 // `day` falls back to calendar events already in cache.json.
 import { existsSync, readdirSync, statSync } from "node:fs"
 import { type CalendarSetup, type Config, configPath, configSources, feedUrl, KIND_NAMES, publicConfig, readConfig, redact, systemTimeZone, validTimeZone, writeConfig } from "./config.ts"
-import { compound, curveNote, dayScore, gameStart } from "./compound.ts"
-import { addDays, type Cal, cardUrl, dayProgress, eventRows, habitStats, hm, longDate, nowPosition, type Kind, signalStatus, type Result, type Row, rowOf, type Streaks, toMin, type Wall } from "./model.ts"
-import { type AwDay, awStretches, cleanTitle, labelOf } from "./aw.ts"
+import { compound, curveNote, gameStart } from "./compound.ts"
+import { addDays, blockKey, type Cal, cardUrl, dayProgress, habitStats, hm, longDate, nameOf, nowPosition, type Kind, signalStatus, type Row, rowOf, type Streaks, toMin, type Wall } from "./model.ts"
+import { type AwDay, cleanTitle, labelOf } from "./aw.ts"
 import { by, type Change, describe, readLog } from "./log.ts"
-import { scored } from "./score.ts"
+import { blockOf, type Verdict } from "./happened.ts"
+import { type History, history, saveSeen, verdictsOf } from "./score.ts"
 import { type Fetched, loadCache, mergeEvents, saveCache } from "./sources.ts"
-import { type Actual, carve, checkActual, checkPlan, checkRow, checkRule, DataError, findRow, isDate, KINDS, MODES, newPlan, planDates, planOf, type PlanFile, privateDir, readActual, readPlan, readRules, readStreaks, RESULTS, scoreItems, type Source, SOURCES, syncPlanFile, writeActual, writePlan, writeRules, writeStreaks } from "./store.ts"
+import { type Actual, carve, checkActual, checkPlan, checkRow, checkRule, DataError, entryOf, findRow, isDate, known, loadPlan, KINDS, MODES, newPlan, planDates, planOf, type PlanFile, privateDir, readActual, readPlan, readRules, readSeen, readStreaks, RESULTS, SOURCES, syncPlanFile, writeActual, writePlan, writeRules, writeStreaks } from "./store.ts"
 
 export interface Io {
   dataDir: string
   clock: () => Wall
   out: (s: string) => void
   err: (s: string) => void
-  /** Standard input as text, for `plan put`. */
+  /** Standard input as text, for `usman put`. */
   stdin: () => string
   /** The person's setup. Read from config.json when left out. */
   config?: Config
@@ -29,6 +30,8 @@ export interface Io {
   hasCommand?: (cmd: string) => boolean
   /** Reads ActivityWatch (read-only) for a day's guesses. Left out in tests that don't need it. */
   fetchAw?: (ymd: string) => AwDay
+  /** A person is typing this, not an agent: changes are theirs unless --by says otherwise. */
+  person?: boolean
   /** Older data folders that usman no longer reads, from findDataDir. */
   stray?: string[]
 }
@@ -41,7 +44,7 @@ interface Args {
   flags: Record<string, string[]>
 }
 
-const BOOL_FLAGS = ["json", "force", "help", "first", "all", "offline", "skip"]
+const BOOL_FLAGS = ["json", "force", "help", "first", "all", "offline", "skip", "missed"]
 
 function parse(argv: string[]): Args {
   const a: Args = { pos: [], flags: {} }
@@ -72,9 +75,9 @@ function parse(argv: string[]): Args {
 
 const flag = (a: Args, name: string) => (a.flags[name] ? a.flags[name][a.flags[name].length - 1] : undefined)
 const has = (a: Args, name: string) => flag(a, name) === "true"
-/** Who is making a change (--by you|agent, default agent) and why (--why), for the change log. */
-function changeOf(a: Args): Change {
-  const who = flag(a, "by") ?? "agent"
+/** Who is making a change (--by you|agent; a person at a terminal is "you", anything else "agent") and why (--why). */
+function changeOf(a: Args, io: Io): Change {
+  const who = flag(a, "by") ?? flag(a, "source") ?? (io.person ? "you" : "agent")
   if (who !== "you" && who !== "agent") throw new UsageError("--by takes you or agent")
   return by(who, flag(a, "why"))
 }
@@ -87,12 +90,6 @@ function day(s: string | undefined, now: Wall): string {
   if (/^[+-]\d+$/.test(s)) return addDays(now.ymd, Number(s))
   if (isDate(s)) return s
   throw new UsageError(`"${s}" is not a date (YYYY-MM-DD, today, tomorrow, yesterday, +N, -N)`)
-}
-
-function result(s: string): Result {
-  const r = RESULTS.find((x) => x.toLowerCase() === s.toLowerCase())
-  if (!r) throw new UsageError(`"${s}" is not a result (${RESULTS.join(", ")})`)
-  return r
 }
 
 // ---------- shared views of the data ----------
@@ -110,16 +107,30 @@ interface DayRow {
   event: string | undefined
   moved: boolean | undefined
   skipped: boolean | undefined
+  missed: boolean | undefined
+  renamed: boolean | undefined
   id: string | undefined
   minutes: number
   url: string | undefined
   state: "past" | "current" | "upcoming"
+  /** done, missed, skipped, ask (over, and nobody said) or ahead. */
+  outcome: Verdict["state"]
+  /** Who says so: you (or an agent), seen (the computer), usual (assumed), or "". */
+  how: Verdict["how"]
+  /** What happened that was this block, at its real time. */
+  happened: Actual[]
 }
 
 function dayView(io: Io, ymd: string) {
   const now = io.clock()
   const file = readPlan(io.dataDir, ymd)
-  const rows: Row[] = file ? file.rows : eventRows(loadCache(io.dataDir).calendar.events, ymd)
+  const events = loadCache(io.dataDir).calendar.events
+  const rows: Row[] = file ? file.rows : loadPlan(io.dataDir, ymd, events).plan.rows
+  look(io, ymd)
+  const past = scoredDays(io)
+  const verdicts = verdictsOf(past, io.dataDir, ymd, now, events)
+  const entries = carve(readSeen(io.dataDir, ymd)?.entries ?? [], readActual(io.dataDir, ymd).entries)
+  const of = entries.map((e) => blockOf(e, rows))
   const source = file ? "plan" : rows.length ? "calendar-cache" : "none"
   const pos = ymd === now.ymd ? nowPosition(rows, now.min) : { current: -1, gapBefore: -1 }
   const prog = dayProgress(ymd, now)
@@ -147,12 +158,20 @@ function dayView(io: Io, ymd: string) {
         event: r.event,
         moved: r.moved,
         skipped: r.skipped,
+        missed: r.missed,
+        renamed: r.renamed,
         id: r.id,
         minutes: toMin(r.end) - toMin(r.start),
         url: r.card ? cardUrl(r.card) : undefined,
         state: ymd < now.ymd || (ymd === now.ymd && toMin(r.end) <= now.min) ? "past" : i === pos.current ? "current" : "upcoming",
+        outcome: verdicts[i].state,
+        how: verdicts[i].how,
+        happened: entries.filter((_e, k) => of[k] === i),
       }),
     ),
+    /** Everything that happened, planned or not, in time order. */
+    entries,
+    unplanned: entries.filter((_e, k) => of[k] < 0),
   }
 }
 
@@ -169,10 +188,31 @@ function scoreView(s: Streaks, now: Wall) {
   }
 }
 
-/** The streaks with every day's plan scored in (src/score.ts): what the dashboard shows. */
-const shownStreaks = (io: Io, s: Streaks, now: Wall): Streaks => scored(io.dataDir, s, now, loadCache(io.dataDir).calendar.events)
+/** Every day scored (src/score.ts): what the dashboard shows. */
+const scoredDays = (io: Io): History => history(io.dataDir, readStreaks(io.dataDir), io.clock(), loadCache(io.dataDir).calendar.events)
+const shownStreaks = (io: Io): Streaks => {
+  look(io, io.clock().ymd)
+  return scoredDays(io).streaks
+}
+/** Saves what the computer saw on a day, once a day is over and on every look at today. Quietly nothing if ActivityWatch isn't running. */
+function look(io: Io, ymd: string): void {
+  if (!io.fetchAw || ymd > io.clock().ymd || (readSeen(io.dataDir, ymd)?.until ?? 0) >= 1440) return
+  try {
+    saveSeen(io.dataDir, ymd, io.fetchAw(ymd), io.clock(), loadCache(io.dataDir).calendar.events)
+  } catch {
+    // The day still scores from what was written.
+  }
+}
 
 const asRow = (r: DayRow): Row => rowOf(r)
+
+const SIGN: Record<Verdict["state"], string> = { done: "✓", missed: "✗", skipped: "–", ask: "?", ahead: " " }
+/** A day's line for a block: its sign, and the real time when it wasn't the planned one. */
+function dayLine(r: DayRow): string {
+  const at = r.happened.filter((e) => e.source !== "aw" || r.how === "seen")
+  const real = at.length && (at[0].start !== r.start || at[at.length - 1].end !== r.end) ? `  → ${at.map((e) => `${e.start}-${e.end}`).join(", ")}` : ""
+  return `${r.how === "usual" ? "≈" : r.outcome === "ask" && r.kind !== "lever" && r.kind !== "habit" ? " " : SIGN[r.outcome]} ${rowLine(r.n, asRow(r), r.state)}${real}`
+}
 
 function rowLine(n: number, r: Row, state = ""): string {
   const extra = `${r.lever ? `  [${r.lever}]` : ""}${r.card ? `  #${r.card}` : ""}${r.cal ? `  (${r.cal})` : ""}${state === "current" ? "  ← now" : ""}`
@@ -186,26 +226,76 @@ function signalLine(signal: string | null, next: string | null, status: keyof ty
   return [sig, next ? `Next  ${next}` : ""].filter(Boolean).join("   ")
 }
 
+/** The names a day's windows got without a rule, by time, with a window each. */
+function unnamed(io: Io, ymd: string, rules: ReturnType<typeof readRules>): { name: string; minutes: number; window: string }[] {
+  if (!io.fetchAw) return []
+  let win: AwDay["win"]
+  try {
+    win = io.fetchAw(ymd).win
+  } catch {
+    return []
+  }
+  const tally = new Map<string, { secs: number; window: string }>()
+  for (const e of win) {
+    const app = e.data.app ?? ""
+    if (app === "loginwindow") continue
+    const title = cleanTitle(e.data.title ?? "")
+    if (rules.length && labelOf(app, title, rules) !== labelOf(app, title, [])) continue
+    const name = labelOf(app, title, [])
+    const t = tally.get(name) ?? { secs: 0, window: `${app} | ${title.slice(0, 50)}` }
+    t.secs += e.duration
+    tally.set(name, t)
+  }
+  const all = [...tally.entries()].sort((x, y) => y[1].secs - x[1].secs).slice(0, 15)
+  return all.map(([name, t]) => ({ name, minutes: Math.round(t.secs / 60), window: t.window })).filter((u) => u.minutes > 0)
+}
+
 // ---------- commands ----------
 type Handler = (a: Args, io: Io) => { data: Record<string, unknown>; text: string }
 
 function editPlan(io: Io, a: Args, ymd: string, change: (p: PlanFile) => string) {
   // A new day's plan has every field, in PlanFile's order, so setting one later doesn't add a key.
-  const plan: PlanFile = readPlan(io.dataDir, ymd) ?? newPlan(ymd)
+  const plan: PlanFile = planFor(io, ymd)
   const what = change(plan)
-  const saved = writePlan(io.dataDir, plan, changeOf(a))
+  const saved = writePlan(io.dataDir, plan, changeOf(a, io))
   return { data: { date: ymd, change: what, plan: saved }, text: `${what}\n${saved.rows.map((r, i) => rowLine(i + 1, r)).join("\n")}` }
 }
 
-/** Row fields from --flags. `partial` allows leaving required fields out (for edit). */
-function rowFlags(a: Args): Partial<Row> & Record<string, unknown> {
+/** What people type for a lane, as a block's kind. */
+const LANE_NAMES: Record<string, Kind> = { fixed: "fixed", lever: "lever", levers: "lever", habit: "habit", habits: "habit", life: "open", open: "open", buffer: "buffer" }
+/** Row fields from --flags; --lane is --kind in the dashboard's words. */
+function rowFlags(a: Args): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const k of ["start", "end", "title", "kind", "cal", "lever", "card", "actual"]) {
     const v = flag(a, k)
     if (v !== undefined) out[k] = k === "card" ? Number(v) : v
   }
+  const lane = flag(a, "lane")
+  if (lane !== undefined) {
+    if (!LANE_NAMES[lane.toLowerCase()]) throw new UsageError("--lane takes fixed, lever, habit or life")
+    out.kind = LANE_NAMES[lane.toLowerCase()]
+  }
   return out
 }
+const SPAN = /^\d{1,2}:\d{2}-(\d{1,2}:\d{2}|now)$/
+const DATE = /^(today|tomorrow|yesterday|[+-]\d+|\d{4}-\d{2}-\d{2})$/
+/** A leading date if there is one, and the rest: `add tomorrow Run 17:00-18:00` or `add Run 17:00-18:00`. */
+function dated(a: Args, io: Io): { ymd: string; rest: string[] } {
+  const first = a.pos[0]
+  return first !== undefined && DATE.test(first) ? { ymd: day(first, io.clock()), rest: a.pos.slice(1) } : { ymd: io.clock().ymd, rest: a.pos }
+}
+/** A block by start time, #position or name ("run" finds "Run with Alex"). */
+function findBlock(plan: PlanFile, key: string): number {
+  if (/^#\d+$/.test(key) || /^\d{1,2}:\d{2}$/.test(key)) return findRow(plan, key.length === 4 && key[0] !== "#" ? `0${key}` : key)
+  const all = plan.rows.map((_r, i) => i)
+  const same = all.filter((i) => nameOf(plan.rows[i].title) === nameOf(key))
+  const hits = same.length ? same : all.filter((i) => plan.rows[i].title.toLowerCase().includes(key.trim().toLowerCase()))
+  if (!hits.length) throw new DataError("row", `no block named "${key}" on ${plan.date}`)
+  if (hits.length > 1) throw new DataError("row", `${hits.length} blocks match "${key}"; use ${hits.map((i) => `#${i + 1} (${plan.rows[i].start})`).join(" or ")}`)
+  return hits[0]
+}
+/** A day's plan to change: its file, else one started from its calendar. */
+const planFor = (io: Io, ymd: string): PlanFile => readPlan(io.dataDir, ymd) ?? planOf(newPlan(ymd), { rows: loadPlan(io.dataDir, ymd, loadCache(io.dataDir).calendar.events).plan.rows })
 
 /** "11:00-11:30" or "11:00-now" as two times; "now" is the clock. */
 function span(s: string, now: Wall): [string, string] {
@@ -213,47 +303,6 @@ function span(s: string, now: Wall): [string, string] {
   if (!m) throw new UsageError(`"${s}" is not a span like 11:00-11:30 or 11:00-now`)
   const pad = (t: string) => (t.length === 4 ? `0${t}` : t)
   return [pad(m[1]), m[2] === "now" ? hm(now.min) : pad(m[2])]
-}
-
-/** A leading date in positionals (did, did rm), or today. */
-function dateFirst(pos: string[], now: Wall): { ymd: string; rest: string[] } {
-  if (pos.length && !/^\d{1,2}:\d{2}-/.test(pos[0])) return { ymd: day(pos[0], now), rest: pos.slice(1) }
-  return { ymd: now.ymd, rest: pos }
-}
-
-/**
- * What happened on a day: what people and agents wrote, over ActivityWatch's guesses for the rest.
- * `guessError` says why there are no guesses, if ActivityWatch couldn't be read.
- */
-function happened(io: Io, ymd: string): { entries: Actual[]; guessError: string | null } {
-  const written = readActual(io.dataDir, ymd).entries
-  if (!io.fetchAw || ymd > io.clock().ymd) return { entries: written, guessError: null }
-  try {
-    const plan = readPlan(io.dataDir, ymd)?.rows ?? []
-    return { entries: carve(awStretches(io.fetchAw(ymd), ymd, readRules(io.dataDir), plan), written), guessError: null }
-  } catch (err) {
-    return { entries: written, guessError: (err as Error).message }
-  }
-}
-
-/** What happened against what was planned: each planned block with the stretches that overlap it. */
-function actualView(io: Io, ymd: string) {
-  const { entries, guessError } = happened(io, ymd)
-  const plan = dayView(io, ymd).rows
-  const blocks = plan.map((r) => ({
-    start: r.start,
-    end: r.end,
-    title: r.title,
-    happened: entries.filter((e) => toMin(e.start) < toMin(r.end) && toMin(e.end) > toMin(r.start)),
-  }))
-  const lines = blocks.map((b) => {
-    const h = b.happened.length ? b.happened.map((e) => `${e.start}-${e.end} ${e.title}${e.source === "aw" ? " (guess)" : ""}`).join(", ") : "—"
-    return `${b.start}-${b.end}  ${b.title}  →  ${h}`
-  })
-  const outside = entries.filter((e) => !plan.some((r) => toMin(e.start) < toMin(r.end) && toMin(e.end) > toMin(r.start)))
-  for (const e of outside) lines.push(`${e.start}-${e.end}  (unplanned)  →  ${e.title}${e.source === "aw" ? " (guess)" : ""}`)
-  if (guessError) lines.push(`(no ActivityWatch guesses: ${guessError})`)
-  return { data: { date: ymd, entries, blocks, guessError }, text: lines.join("\n") }
 }
 
 /** The config: the one the app passed in, else config.json. */
@@ -298,7 +347,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
         "  Connect a calendar (Google: Settings → your calendar → Integrate → Secret address in iCal format):",
         "    pbpaste | usman calendar add School --ics -       (the link is a password: keep it out of shell history)",
         "  Link card numbers:   usman config set cardsUrl 'https://example.com/cards/{n}'",
-        "  Plan a day:          usman plan add today --start 09:00 --end 10:30 --title 'Deep work' --kind lever",
+        "  Plan a day:          usman add 'Deep work' 09:00-10:30      (or n on the dashboard)",
         "  Open the dashboard:  usman",
         "  Check everything:    usman doctor",
       ].join("\n")
@@ -358,8 +407,8 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       return { data: { config: publicConfig(saved) }, text: `Set ${key}. Restart the dashboard to see it.` }
     },
   },
-  calendars: {
-    usage: "usman calendars",
+  calendar: {
+    usage: "usman calendar",
     summary: "The calendars usman reads, with their links hidden.",
     run: (_a, io) => {
       const { list, text } = calendarList(readConfig(io.dataDir))
@@ -414,7 +463,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       const cals: Record<string, CalendarSetup> = {}
       for (const [id, h] of Object.entries(c.hey?.calendars ?? {})) if (h.name.toLowerCase() !== name) cals[id] = h
       const heyLeft = Object.keys(cals).length
-      if (ics.length === c.ics.length && heyLeft === Object.keys(c.hey?.calendars ?? {}).length) throw new DataError("calendar", `no calendar named "${a.pos.join(" ")}" (usman calendars lists them)`)
+      if (ics.length === c.ics.length && heyLeft === Object.keys(c.hey?.calendars ?? {}).length) throw new DataError("calendar", `no calendar named "${a.pos.join(" ")}" (usman calendar lists them)`)
       const saved = writeConfig(io.dataDir, { name: c.name, timeZone: c.timeZone, start: c.start, ics, hey: heyLeft ? { bin: c.hey?.bin, calendars: cals } : undefined, cardsUrl: c.cardsUrl, fizzy: c.fizzy, private: c.private })
       return { data: { calendars: calendarList(saved).list }, text: `Disconnected. ${calendarList(saved).text}` }
     },
@@ -456,9 +505,26 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
         if (c.fizzy) add("fizzy CLI", can(c.fizzy.bin ?? "fizzy"), can(c.fizzy.bin ?? "fizzy") ? `found; card panel shows board ${c.fizzy.board}` : `${c.fizzy.bin ?? "fizzy"} not found`)
         add("private windows", true, c.private.patterns.length ? `${c.private.patterns.length} pattern(s) show as "${c.private.label}"` : "none set (optional): usman config set private.patterns '[\"regex\"]'")
       }
+      // Every data file has to load: the dashboard leaves out one that doesn't.
+      const broken: string[] = []
+      const load = (read: () => unknown) => {
+        try {
+          read()
+        } catch (err) {
+          broken.push((err as Error).message)
+        }
+      }
+      for (const d of planDates(io.dataDir)) load(() => readPlan(io.dataDir, d))
+      for (const f of existsSync(io.dataDir) ? readdirSync(io.dataDir) : []) {
+        const m = /^actual-(\d{4}-\d{2}-\d{2})\.json$/.exec(f)
+        if (m) load(() => readActual(io.dataDir, m[1]))
+      }
+      load(() => readStreaks(io.dataDir))
+      add("data files", !broken.length, broken.length ? broken.join("; ") : `${planDates(io.dataDir).length} days planned, all readable`)
+      for (const d of io.stray ?? []) add("older data", false, `${d} holds data that usman no longer reads; merge it into ${io.dataDir} or delete it`)
       const text = checks.map((x) => `${x.ok ? "✓" : "✗"} ${x.name.padEnd(16)} ${x.note}`).join("\n")
       if (checks.some((x) => !x.ok)) throw new DataError("doctor", checks.filter((x) => !x.ok).map((x) => `${x.name}: ${x.note}`).join("; ") + "\n" + text)
-      return { data: { checks }, text }
+      return { data: { dir: io.dataDir, checks }, text }
     },
   },
   now: {
@@ -469,7 +535,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       const d = dayView(io, now.ymd)
       const cur = d.rows.find((r) => r.state === "current") ?? null
       const next = d.rows.find((r) => toMin(r.start) > now.min) ?? null
-      const sc = scoreView(shownStreaks(io, readStreaks(io.dataDir), now), now)
+      const sc = scoreView(shownStreaks(io), now)
       const text = [
         `${d.label}  ${hm(now.min)}  ${d.mode ?? ""}`.trim(),
         cur ? `Now   ${cur.title}  ${cur.start}-${cur.end}  ${toMin(cur.end) - now.min}m left` : "Now   free",
@@ -485,57 +551,83 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
   },
   day: {
     usage: "usman day [DATE]",
-    summary: "A day's blocks, sorted, with their state (past, current, upcoming).",
+    summary: "A day's blocks and what really happened: ✓ done, ≈ assumed done, ✗ not done, – skipped, ? nobody said. A time after → is when it really was.",
     run: (a, io) => {
       const d = dayView(io, day(a.pos[0], io.clock()))
       const head = `${d.label}  ${d.mode ?? ""}  (${d.source === "plan" ? "plan file" : d.source === "calendar-cache" ? "from cached calendar events" : "nothing planned"})`
-      return { data: d, text: [head, signalLine(d.signal, d.next, d.signalStatus), ...d.rows.map((r) => rowLine(r.n, asRow(r), r.state)), d.reminder ? `◆ ${d.reminder}` : ""].filter(Boolean).join("\n") }
+      return { data: d, text: [head, signalLine(d.signal, d.next, d.signalStatus), ...d.rows.map(dayLine), ...d.unplanned.filter((e) => e.source !== "aw").map((e) => `+     ${e.start}-${e.end}  unplanned  ${e.title}`), d.reminder ? `◆ ${d.reminder}` : ""].filter(Boolean).join("\n") }
     },
   },
   did: {
-    usage: "usman did [DATE] SPAN TITLE [SPAN TITLE ...] [--source you|agent]",
-    summary: 'Record what actually happened, e.g. did 11:00-11:30 "Campus Job" 11:30-12:00 Lunch. SPAN is HH:MM-HH:MM or HH:MM-now. Newer entries replace older ones where they overlap.',
+    usage: "usman did [DATE] NAME [SPAN]   or   usman did [DATE] SPAN TITLE [SPAN TITLE ...] [--for BLOCK|none]",
+    summary: 'Say what you did. did "Run" marks that block done as planned; did "Run" 17:20-18:00 gives the real time; did 14:00-15:00 "Helped a friend" logs anything. SPAN is HH:MM-HH:MM or HH:MM-now. It counts for the block it names, or the one in --for (a start time, #position or name; none for unplanned). --why TEXT keeps the reason.',
     run: (a, io) => {
       const now = io.clock()
-      const { ymd, rest } = dateFirst(a.pos, now)
-      if (!rest.length || rest.length % 2) throw new UsageError("give SPAN TITLE pairs, e.g. 11:00-11:30 \"Campus Job\"")
-      const source = (flag(a, "source") ?? "agent") as Source
+      const { ymd, rest } = dated(a, io)
+      if (ymd > now.ymd) throw new UsageError(`${ymd} hasn't happened yet`)
+      if (!rest.length) throw new UsageError('say what you did: usman did "Run" 17:20-18:00')
+      const who = changeOf(a, io)
+      const source = who.who === "you" ? "you" : "agent"
+      const events = loadCache(io.dataDir).calendar.events
+      let plan = planFor(io, ymd)
+      // A log holds on to its block by the block's permanent id, so the blocks need theirs first.
+      if (plan.rows.some((r) => r.id === undefined)) plan = writePlan(io.dataDir, plan, who)
+      const rows = plan.rows
+      const to = flag(a, "for")
+      const target = to === undefined || to === "none" ? -1 : findBlock(plan, to)
       const add: Actual[] = []
-      for (let i = 0; i < rest.length; i += 2) {
-        const [start, end] = span(rest[i], now)
-        add.push(checkActual({ start, end, title: rest[i + 1], source }, `entry ${i / 2 + 1}`))
+      let old = readActual(io.dataDir, ymd).entries
+      const link = (e: Actual): Actual => {
+        const i = target >= 0 ? target : to === "none" ? -1 : blockOf(e, rows)
+        return entryOf(e, { block: i >= 0 ? blockKey(rows[i]) : "none" })
       }
-      const file = readActual(io.dataDir, ymd)
-      writeActual(io.dataDir, { date: ymd, entries: carve(file.entries, add) }, by(source === "you" ? "you" : "agent", flag(a, "why")))
-      const v = actualView(io, ymd)
-      return { data: v.data, text: `Recorded ${add.length} for ${ymd}.\n${v.text}` }
+      if (SPAN.test(rest[0])) {
+        if (rest.length % 2) throw new UsageError('give SPAN TITLE pairs, e.g. 11:00-11:30 "Campus Job"')
+        for (let i = 0; i < rest.length; i += 2) {
+          const [start, end] = span(rest[i], now)
+          add.push(link(checkActual({ start, end, title: rest[i + 1], source }, `entry ${i / 2 + 1}`)))
+        }
+      } else {
+        if (rest.length > 2) throw new UsageError('one block at a time: usman did "Run" 17:20-18:00')
+        const r = rows[findBlock(plan, rest[0])]
+        const over = ymd < now.ymd || toMin(r.end) <= now.min
+        if (rest.length === 1 && !over && toMin(r.start) >= now.min) throw new UsageError(`${r.title} is planned for ${r.start}; say when you did it: usman did "${rest[0]}" HH:MM-now`)
+        const [start, end] = rest.length === 2 ? span(rest[1], now) : [r.start, over ? r.end : hm(now.min)]
+        add.push(entryOf(checkActual({ start, end, title: r.title, source }), { block: blockKey(r) }))
+        // Saying it again corrects it: the time it had before goes.
+        old = old.filter((e) => e.source === "aw" || blockOf(e, rows) !== rows.indexOf(r))
+      }
+      // Saying it happened takes back an earlier "skipped" or "didn't happen".
+      const hit = (r: Row) => add.some((e) => e.block === blockKey(r))
+      if (rows.some((r) => hit(r) && (r.skipped || r.missed))) writePlan(io.dataDir, planOf(plan, { rows: rows.map((r) => (hit(r) ? rowOf(r, { skipped: undefined, missed: undefined }) : r)) }), who)
+      writeActual(io.dataDir, { date: ymd, entries: carve(old, add) }, who)
+      const lines = add.map((e) => {
+        const i = blockOf(e, loadPlan(io.dataDir, ymd, events).plan.rows)
+        return `${e.start}-${e.end} ${e.title}: ${i >= 0 ? `counts for ${rows[i].start} ${rows[i].title}` : "unplanned"}.`
+      })
+      const d = dayView(io, ymd)
+      return { data: { date: ymd, entries: readActual(io.dataDir, ymd).entries, rows: d.rows }, text: lines.join("\n") }
     },
   },
   "did rm": {
     usage: "usman did rm [DATE] SPAN",
-    summary: "Clear what was recorded for a span (whole entries or parts of them).",
+    summary: "Clear what was logged for a span (whole entries or parts of them).",
     run: (a, io) => {
-      const now = io.clock()
-      const { ymd, rest } = dateFirst(a.pos, now)
+      const { ymd, rest } = dated(a, io)
       if (rest.length !== 1) throw new UsageError("give one SPAN, e.g. 11:00-12:00")
-      const [start, end] = span(rest[0], now)
-      const file = readActual(io.dataDir, ymd)
-      writeActual(io.dataDir, { date: ymd, entries: carve(file.entries, [{ start, end, title: "", source: "agent" }]) }, changeOf(a))
-      const v = actualView(io, ymd)
-      return { data: v.data, text: `Cleared ${start}-${end}.\n${v.text}` }
+      const [start, end] = span(rest[0], io.clock())
+      const saved = writeActual(io.dataDir, { date: ymd, entries: carve(readActual(io.dataDir, ymd).entries, [{ start, end, title: "", source: "agent" }]) }, changeOf(a, io))
+      return { data: { date: ymd, entries: saved.entries }, text: `Cleared ${start}-${end}.` }
     },
   },
-  actual: {
-    usage: "usman actual [DATE]",
-    summary: "What actually happened, block by block against the plan.",
-    run: (a, io) => actualView(io, day(a.pos[0], io.clock())),
-  },
-  rules: {
-    usage: "usman rules",
-    summary: "The rules that name ActivityWatch windows (first match wins; unnamed windows go by their app).",
-    run: (_a, io) => {
+  rule: {
+    usage: "usman rule [DATE]",
+    summary: "The rules that name ActivityWatch windows (first match wins), and the names a day's windows got without one, busiest first, to write rules for.",
+    run: (a, io) => {
       const rules = readRules(io.dataDir)
-      return { data: { rules }, text: rules.length ? rules.map((r, i) => `${String(i + 1).padStart(2)}  ${r.label}  ←  ${[r.app ? `app /${r.app}/` : "", r.title ? `title /${r.title}/` : ""].filter(Boolean).join(" and ")}`).join("\n") : "No rules yet: windows go by their app's name." }
+      const named = unnamed(io, day(a.pos[0], io.clock()), rules)
+      const text = rules.length ? rules.map((r, i) => `${String(i + 1).padStart(2)}  ${r.label}  ←  ${[r.app ? `app /${r.app}/` : "", r.title ? `title /${r.title}/` : ""].filter(Boolean).join(" and ")}`).join("\n") : "No rules yet: windows go by their app's name."
+      return { data: { rules, named }, text: named.length ? `${text}\n\nNo rule yet (minutes, name, a window):\n${named.map((u) => `${String(u.minutes).padStart(4)}m  ${u.name.padEnd(24)} ${u.window}`).join("\n")}` : text }
     },
   },
   "rule add": {
@@ -546,48 +638,21 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       const rule = checkRule({ label: a.pos[0], app: flag(a, "app"), title: flag(a, "title") })
       const rules = readRules(io.dataDir)
       const next = has(a, "first") ? [rule, ...rules] : [...rules, rule]
-      writeRules(io.dataDir, next, changeOf(a))
+      writeRules(io.dataDir, next, changeOf(a, io))
       return { data: { rules: next }, text: `Added rule ${has(a, "first") ? 1 : next.length}: ${rule.label}.` }
     },
   },
   "rule rm": {
     usage: "usman rule rm N",
-    summary: "Remove rule N (from usman rules).",
+    summary: "Remove rule N (from usman rule).",
     run: (a, io) => {
       const rules = readRules(io.dataDir)
       const n = Number(a.pos[0])
       if (!Number.isInteger(n) || n < 1 || n > rules.length) throw new UsageError(`give a rule number from 1 to ${rules.length}`)
       const gone = rules[n - 1]
       const next = rules.filter((_r, i) => i !== n - 1)
-      writeRules(io.dataDir, next, changeOf(a))
+      writeRules(io.dataDir, next, changeOf(a, io))
       return { data: { removed: gone, rules: next }, text: `Removed rule ${n}: ${gone.label}.` }
-    },
-  },
-  aw: {
-    usage: "usman aw [DATE]",
-    summary: "ActivityWatch's guesses for a day, and the names windows get without a rule (site, terminal session, app), busiest first, to write rules for.",
-    run: (a, io) => {
-      const ymd = day(a.pos[0], io.clock())
-      if (!io.fetchAw) throw new Error("ActivityWatch is not available here")
-      const aw = io.fetchAw(ymd)
-      const win = aw.win
-      const rules = readRules(io.dataDir)
-      const guesses = awStretches(aw, ymd, rules, readPlan(io.dataDir, ymd)?.rows ?? [])
-      // The names windows got without a rule, by time, with a window each, so an agent can propose rules.
-      const tally = new Map<string, { secs: number; window: string }>()
-      for (const e of win) {
-        const app = e.data.app ?? ""
-        if (app === "loginwindow") continue
-        const title = cleanTitle(e.data.title ?? "")
-        if (rules.length && labelOf(app, title, rules) !== labelOf(app, title, [])) continue
-        const name = labelOf(app, title, [])
-        const t = tally.get(name) ?? { secs: 0, window: `${app} | ${title.slice(0, 50)}` }
-        t.secs += e.duration
-        tally.set(name, t)
-      }
-      const named = [...tally.entries()].sort((x, y) => y[1].secs - x[1].secs).slice(0, 15).map(([name, t]) => ({ name, minutes: Math.round(t.secs / 60), window: t.window }))
-      const text = [...guesses.map((g) => `${g.start}-${g.end}  ${g.title}`), "", "Names without a rule (minutes, name, a window):", ...named.filter((u) => u.minutes > 0).map((u) => `${String(u.minutes).padStart(4)}m  ${u.name.padEnd(24)} ${u.window}`)].join("\n")
-      return { data: { date: ymd, guesses, named, web: aw.web.length > 0 }, text }
     },
   },
   sync: {
@@ -604,7 +669,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       saveCache(io.dataDir, cache)
       // Only when every calendar answered: one that's down must not take its blocks away.
       if (got.errors.length) throw new Error(`couldn't read every calendar, so the plan was left alone: ${got.errors.join("; ")}`)
-      const r = syncPlanFile(io.dataDir, ymd, cache.calendar.events, sources)
+      const r = syncPlanFile(io.dataDir, ymd, cache.calendar.events, sources, ymd === io.clock().ymd && got.events.length > 0)
       const what = !r.synced ? "No plan file; the day shows the calendar as it is." : r.changed ? "Plan updated from the calendar." : "Plan already matches the calendar."
       return { data: { date: ymd, events: got.events.length, synced: r.synced, changed: r.changed }, text: `${what}\n${dayView(io, ymd).rows.map((x) => rowLine(x.n, asRow(x), x.state)).join("\n")}` }
     },
@@ -625,61 +690,82 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       return { data: { date: all ? null : ymd, events }, text: text || (all ? "Nothing logged yet." : `Nothing logged for ${ymd} yet.`) }
     },
   },
-  days: {
-    usage: "usman days",
-    summary: "Dates that have a plan file.",
-    run: (_a, io) => {
-      const dates = planDates(io.dataDir)
-      return { data: { dates }, text: dates.join("\n") || "No plan files yet." }
-    },
-  },
-  "plan add": {
-    usage: "usman plan add DATE --start HH:MM --end HH:MM --title TEXT --kind KIND [--lever NAME] [--card N] [--cal CAL] [--actual TEXT]",
-    summary: "Add a block. KIND: fixed, lever, habit, open, buffer. CAL: School, Self-Study, Work, Personal.",
-    run: (a, io) =>
-      editPlan(io, a, day(a.pos[0], io.clock()), (p) => {
-        const row = checkRow(rowFlags(a))
+  add: {
+    usage: "usman add [DATE] NAME SPAN [--lane fixed|lever|habit|life] [--lever LABEL] [--card N] [--cal CAL]",
+    summary: 'Add a block: add "Run" 17:00-18:00, add tomorrow "Deep work" 09:00-10:30 --lane lever. Without --lane it goes where that name went last time, else to levers. (--title, --start, --end and --kind work too.)',
+    run: (a, io) => {
+      const { ymd, rest } = dated(a, io)
+      const at = rest.find((x) => SPAN.test(x))
+      const name = rest.filter((x) => x !== at).join(" ")
+      const given = rowFlags(a)
+      const before = known(io.dataDir, addDays(ymd, 1)).get(nameOf(String(given.title ?? name)))
+      const [start, end] = at ? span(at, io.clock()) : [undefined, undefined]
+      if (!at && given.start === undefined) throw new UsageError('when? usman add "Run" 17:00-18:00')
+      const raw = { title: name || undefined, start, end, kind: before?.kind ?? "lever", lever: before?.lever, card: before?.card, ...given }
+      return editPlan(io, a, ymd, (p) => {
+        const row = checkRow(raw)
         p.rows.push(row)
         return `Added ${row.start}-${row.end} ${row.title}.`
-      }),
+      })
+    },
   },
-  "plan edit": {
-    usage: "usman plan edit DATE START|#N [--start ..] [--end ..] [--title ..] [--kind ..] [--lever ..] [--card ..] [--cal ..] [--actual ..] [--skip] [--clear FIELD]",
-    summary: "Change one block, found by its start time or #position. --skip leaves it out of the day's score (it couldn't happen: gym closed, class cancelled); --clear skipped counts it again. --clear removes lever, card, cal or actual; --clear moved hands a moved calendar block back to the calendar's time. A new time on a calendar block is kept here (moved: true) until the calendar has the same time.",
+  edit: {
+    usage: "usman edit [DATE] BLOCK [SPAN] [--title TEXT] [--lane fixed|lever|habit|life] [--lever ..] [--card ..] [--cal ..] [--skip | --missed] [--clear FIELD]",
+    summary: "Change a block, found by name, start time or #position: edit Run 18:00-19:00. --skip: it couldn't happen (gym closed), so it doesn't count. --missed: it didn't happen. A calendar block keeps its new time or title here until the calendar has the same one. --clear unsets lever, card, cal, actual, skipped, missed, or moved/renamed (back to the calendar's).",
     run: (a, io) => {
-      const key = a.pos[1]
-      if (!key) throw new UsageError("which block? Give its start time (13:20) or position (#3)")
-      return editPlan(io, a, day(a.pos[0], io.clock()), (p) => {
-        const i = findRow(p, key)
-        const merged: Record<string, unknown> = { ...p.rows[i], ...rowFlags(a) }
+      const { ymd, rest } = dated(a, io)
+      const key = rest[0]
+      if (!key) throw new UsageError("which block? Give its name, start time (13:20) or position (#3)")
+      return editPlan(io, a, ymd, (p) => {
+        const i = findBlock(p, key)
         const was = p.rows[i]
-        // A calendar block's new time is kept here (moved) until the calendar has it too.
+        // It didn't happen after all: what was logged for it goes, or it would still count as done.
+        const logged = readActual(io.dataDir, ymd).entries
+        const left = logged.filter((e) => e.source === "aw" || blockOf(e, p.rows) !== i)
+        const unlog = has(a, "missed") && left.length < logged.length
+        const merged: Record<string, unknown> = { ...was, ...rowFlags(a) }
+        if (rest[1] !== undefined) {
+          const at = span(rest[1], io.clock())
+          merged.start = at[0]
+          merged.end = at[1]
+        }
+        // A calendar block's new time or title is kept here until the calendar has it too.
         if (was.event !== undefined && (merged.start !== was.start || merged.end !== was.end)) merged.moved = true
-        if (has(a, "skip")) merged.skipped = true
+        if (was.event !== undefined && merged.title !== was.title) merged.renamed = true
+        if (has(a, "skip")) {
+          merged.skipped = true
+          merged.missed = undefined
+        }
+        if (has(a, "missed")) {
+          merged.missed = true
+          merged.skipped = undefined
+        }
         for (const f of a.flags.clear || []) {
-          if (!["lever", "card", "cal", "actual", "moved", "skipped"].includes(f)) throw new UsageError(`--clear takes lever, card, cal, actual, moved or skipped, not ${f}`)
+          if (!["lever", "card", "cal", "actual", "moved", "skipped", "missed", "renamed"].includes(f)) throw new UsageError(`--clear takes lever, card, cal, actual, skipped, missed, moved or renamed, not ${f}`)
           delete merged[f]
         }
         p.rows[i] = checkRow(merged)
+        if (unlog) writeActual(io.dataDir, { date: ymd, entries: left }, changeOf(a, io))
         const note = p.rows[i].moved ? " Kept here; the calendar still has the old time." : was.moved && !p.rows[i].moved ? " The next sync puts it back at the calendar's time." : ""
         return `Changed ${p.rows[i].start}-${p.rows[i].end} ${p.rows[i].title}.${note}`
       })
     },
   },
-  "plan rm": {
-    usage: "usman plan rm DATE START|#N",
-    summary: "Remove one block.",
+  rm: {
+    usage: "usman rm [DATE] BLOCK",
+    summary: "Take a block off the day, found by name, start time or #position. A calendar event stays in the calendar, and sync doesn't bring it back.",
     run: (a, io) => {
-      const key = a.pos[1]
-      if (!key) throw new UsageError("which block? Give its start time (13:20) or position (#3)")
-      return editPlan(io, a, day(a.pos[0], io.clock()), (p) => {
-        const [gone] = p.rows.splice(findRow(p, key), 1)
+      const { ymd, rest } = dated(a, io)
+      if (!rest[0]) throw new UsageError("which block? Give its name, start time (13:20) or position (#3)")
+      return editPlan(io, a, ymd, (p) => {
+        const [gone] = p.rows.splice(findBlock(p, rest[0]), 1)
+        if (gone.event !== undefined) p.removed = [...(p.removed ?? []), gone.event]
         return `Removed ${gone.start}-${gone.end} ${gone.title}.`
       })
     },
   },
-  "plan set": {
-    usage: "usman plan set DATE [--mode Grind|Play] [--reminder TEXT] [--signal TEXT] [--next TEXT] [--signal-status done|open]",
+  set: {
+    usage: "usman set [DATE] [--mode Grind|Play] [--reminder TEXT] [--signal TEXT] [--next TEXT] [--signal-status done|open]",
     summary: "Set the day's mode, footer reminder, signal (today's limiting factor), next (the one action that removes it), or mark the signal done or open again. '' clears a text field. A new signal text starts open.",
     run: (a, io) =>
       editPlan(io, a, day(a.pos[0], io.clock()), (p) => {
@@ -707,23 +793,8 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
         return `Set ${set.filter(Boolean).join(" and ")}.`
       }),
   },
-  "plan copy": {
-    usage: "usman plan copy FROM TO [--force]",
-    summary: "Start a day from another day's plan (keeps mode, reminder, signal and next, with the signal open again; drops actuals). --force replaces an existing plan.",
-    run: (a, io) => {
-      const now = io.clock()
-      const from = day(a.pos[0], now)
-      const to = day(a.pos[1] ?? "tomorrow", now)
-      const src = readPlan(io.dataDir, from)
-      if (!src) throw new DataError("plan", `there is no plan for ${from}`)
-      if (readPlan(io.dataDir, to) && !has(a, "force")) throw new DataError("plan", `${to} already has a plan; add --force to replace it`)
-      const rows = src.rows.map((r) => rowOf(r, { actual: undefined, event: undefined, moved: undefined, skipped: undefined, id: undefined }))
-      const saved = writePlan(io.dataDir, planOf(src, { date: to, rows, signalDone: undefined }), changeOf(a))
-      return { data: { date: to, from, plan: saved }, text: `Copied ${rows.length} blocks from ${from} to ${to}.` }
-    },
-  },
-  "plan put": {
-    usage: "usman plan put DATE < plan.json",
+  put: {
+    usage: "usman put DATE < plan.json",
     summary: 'Replace a whole day from JSON on stdin: {"mode": "Grind", "reminder": "...", "signal": "...", "next": "...", "rows": [...]}.',
     run: (a, io) => {
       const ymd = day(a.pos[0], io.clock())
@@ -735,62 +806,21 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       }
       const obj = Array.isArray(raw) ? { rows: raw } : (raw as Record<string, unknown>)
       // checkPlan builds the PlanFile in field order; a spread would put date last (scriptc SC6014).
-      const saved = writePlan(io.dataDir, checkPlan({ ...(obj as object), date: ymd }, ymd), changeOf(a))
+      const saved = writePlan(io.dataDir, checkPlan({ ...(obj as object), date: ymd }, ymd), changeOf(a, io))
       return { data: { date: ymd, plan: saved }, text: `Wrote ${saved.rows.length} blocks for ${ymd}.` }
     },
   },
-  close: {
-    usage: 'usman close [DATE] --item "NAME=Done|Partly|No" ... [--score 0..1]',
-    summary: "Optional. A day's lever score comes from its lever blocks marked done (skipped ones left out); a close overrides it, e.g. to record Partly. The score defaults to the items' average. Replaces that day's close.",
-    run: (a, io) => {
-      const ymd = day(a.pos[0], io.clock())
-      const items = (a.flags.item || []).map((s) => {
-        const m = /^(.+?)=(\w+)$/.exec(s)
-        if (!m) throw new UsageError(`--item "${s}" should look like "Name=Done"`)
-        return { name: m[1].trim(), result: result(m[2]) }
-      })
-      const given = flag(a, "score")
-      if (!items.length && given === undefined) throw new UsageError("give at least one --item, or --score")
-      const score = given !== undefined ? Number(given) : scoreItems(items)
-      const s = readStreaks(io.dataDir)
-      s.levers.days = s.levers.days.filter((d) => d.date !== ymd).concat([{ date: ymd, score, items }])
-      const saved = writeStreaks(io.dataDir, s, changeOf(a))
-      const at = { ...io.clock(), ymd: io.clock().ymd < ymd ? ymd : io.clock().ymd }
-      const shown = shownStreaks(io, saved, at)
-      const sc = scoreView(shown, at)
-      const ds = dayScore(shown, ymd)
-      return {
-        data: { date: ymd, score, items, dayScore: Math.round(ds.s * 1000) / 1000, p: sc.p },
-        text: `Closed ${ymd}: levers ${Math.round(score * 100)}%, day score ${ds.s.toFixed(3)}. p is now ${sc.p.toFixed(4)}.`,
-      }
-    },
-  },
-  habits: {
-    usage: "usman habits",
+  habit: {
+    usage: "usman habit",
     summary: "Each habit with its current and best streak and recent days.",
     run: (_a, io) => {
       const now = io.clock()
-      const s = shownStreaks(io, readStreaks(io.dataDir), now)
+      const s = shownStreaks(io)
       const list = s.habits.map((h) => {
         const st = habitStats(h, now.ymd, 14)
         return { name: h.name, card: h.card ?? null, current: st.current, best: st.best, last: h.days.slice(-14) }
       })
       return { data: { habits: list }, text: list.map((h) => `${h.name.padEnd(24)} ${String(h.current).padStart(2)}d  best ${h.best}`).join("\n") || "No habits yet." }
-    },
-  },
-  "habit log": {
-    usage: "usman habit log NAME Done|Partly|No [--date DATE]",
-    summary: "Optional. A habit is Done on a day when a block for it (same card, or a habit block of the same name) is marked done; a log overrides that day. Replaces that day's entry.",
-    run: (a, io) => {
-      const [name, res] = a.pos
-      if (!name || !res) throw new UsageError("usage: usman habit log NAME Done|Partly|No")
-      const ymd = day(flag(a, "date"), io.clock())
-      const s = readStreaks(io.dataDir)
-      const h = s.habits.find((x) => x.name.toLowerCase() === name.toLowerCase())
-      if (!h) throw new DataError("habit", `no habit named "${name}" (have: ${s.habits.map((x) => x.name).join(", ") || "none"}); add it with usman habit add`)
-      h.days = h.days.filter((d) => d.date !== ymd).concat([{ date: ymd, result: result(res) }])
-      writeStreaks(io.dataDir, s, changeOf(a))
-      return { data: { habit: h.name, date: ymd, result: result(res) }, text: `${h.name}: ${result(res)} on ${ymd}.` }
     },
   },
   "habit add": {
@@ -803,7 +833,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       if (s.habits.some((x) => x.name.toLowerCase() === name.toLowerCase())) throw new DataError("habit", `"${name}" already exists`)
       const card = flag(a, "card")
       s.habits.push({ name, ...(card ? { card: Number(card) } : {}), days: [] })
-      writeStreaks(io.dataDir, s, changeOf(a))
+      writeStreaks(io.dataDir, s, changeOf(a, io))
       return { data: { habit: name }, text: `Tracking ${name}.` }
     },
   },
@@ -818,7 +848,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       const before = s.habits.length
       s.habits = s.habits.filter((x) => x.name.toLowerCase() !== name.toLowerCase())
       if (s.habits.length === before) throw new DataError("habit", `no habit named "${name}"`)
-      writeStreaks(io.dataDir, s, changeOf(a))
+      writeStreaks(io.dataDir, s, changeOf(a, io))
       return { data: { removed: name }, text: `Removed ${name}.` }
     },
   },
@@ -826,54 +856,10 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
     usage: "usman score",
     summary: "The compounding position p, day by day, and its one-line read.",
     run: (_a, io) => {
-      const sc = scoreView(shownStreaks(io, readStreaks(io.dataDir), io.clock()), io.clock())
+      const sc = scoreView(shownStreaks(io), io.clock())
       const text = [`p ${sc.p.toFixed(4)}  ${sc.changePct >= 0 ? "+" : ""}${sc.changePct.toFixed(2)}% since ${sc.gameStart}`, sc.note, ...sc.days.map((d) => `${d.date}  s ${d.score.toFixed(3)}  p ${d.p.toFixed(4)}${d.missed ? "  missed" : ""}`)].join("\n")
       return { data: sc, text }
     },
-  },
-  check: {
-    usage: "usman check",
-    summary: "Validate every data file. Exit 3 if any breaks a rule.",
-    run: (_a, io) => {
-      const problems: string[] = []
-      for (const d of planDates(io.dataDir)) {
-        try {
-          readPlan(io.dataDir, d)
-        } catch (err) {
-          problems.push((err as Error).message)
-        }
-      }
-      try {
-        readStreaks(io.dataDir)
-      } catch (err) {
-        problems.push((err as Error).message)
-      }
-      for (const f of existsSync(io.dataDir) ? readdirSync(io.dataDir) : []) {
-        const m = /^actual-(\d{4}-\d{2}-\d{2})\.json$/.exec(f)
-        if (!m) continue
-        try {
-          readActual(io.dataDir, m[1])
-        } catch (err) {
-          problems.push((err as Error).message)
-        }
-      }
-      try {
-        readConfig(io.dataDir)
-      } catch (err) {
-        problems.push((err as Error).message)
-      }
-      for (const d of io.stray ?? []) problems.push(`${d} holds older data that usman no longer reads; merge it into ${io.dataDir} or delete it`)
-      if (problems.length) throw new DataError("check", problems.join("; "))
-      return { data: { dir: io.dataDir, plans: planDates(io.dataDir).length }, text: `All good: ${planDates(io.dataDir).length} plan files and streaks.json in ${io.dataDir}.` }
-    },
-  },
-  where: {
-    usage: "usman where",
-    summary: "The data folder every copy of usman shares, and any older folders it no longer reads.",
-    run: (_a, io) => ({
-      data: { dir: io.dataDir, stray: io.stray ?? [] },
-      text: [io.dataDir, ...(io.stray ?? []).map((d) => `not read: ${d}`)].join("\n"),
-    }),
   },
   schema: {
     usage: "usman schema",
@@ -892,10 +878,12 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           id: "permanent block id, set by usman (b_...)",
           event: "the calendar event it mirrors, set by sync: hey:<id> or ics:<calendar>:<uid>@<start>",
           moved: "true when its time was changed here and the calendar still has another: sync keeps this time until the calendar matches, then drops the mark",
-          skipped: "true when it couldn't happen for a reason outside the plan: left out of the day's score (plan edit --skip, or x on the dashboard)",
+          skipped: "true when it couldn't happen for a reason outside the plan: left out of the day's score (edit --skip, or x on the dashboard)",
+          missed: "true when the person said it didn't happen (edit --missed): no evidence overrides it and it isn't asked about",
+          renamed: "true when its title was changed here and the calendar still has another: sync keeps this title until they match",
         },
         config: {
-          file: "<usman where>/config.json, readable only by you (0600). Change it with usman init, usman config set, usman calendar add/rm",
+          file: "<data folder>/config.json, readable only by you (0600). Change it with usman init, usman config set, usman calendar add/rm",
           name: "your first name, optional",
           timeZone: "IANA zone, e.g. America/New_York; default: the system's",
           start: "YYYY-MM-DD the compounding game starts (p = 1.0); default: the first day anything was logged",
@@ -906,31 +894,40 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           private: { label: "what private windows show as", patterns: "regexes on window titles ActivityWatch must never show" },
         },
         plan: {
-          file: "<usman where>/plan-YYYY-MM-DD.json",
+          file: "<data folder>/plan-YYYY-MM-DD.json",
           mode: MODES,
           reminder: "text, optional",
           signal: "text, optional: today's limiting factor, one line ('' or null = unset)",
           next: "text, optional: the one next action that removes it, one line ('' or null = unset)",
-          signalDone: "true once the signal was dealt with, optional. Set it with plan set --signal-status done",
+          signalDone: "true once the signal was dealt with, optional. Set it with set --signal-status done",
+          removed: "calendar event ids taken off this day (rm); sync doesn't bring them back",
           signalStatus: "in usman day / now --json: open (not done yet), done, missed (an earlier day, never marked done), or null without a signal",
           rows: "row[]",
           json: "usman day --json gives signal and next (null when unset); usman now --json gives signal and nextAction (its next is the next block)",
         },
         actual: {
-          file: "<usman where>/actual-YYYY-MM-DD.json",
-          entries: [{ start: "HH:MM", end: "HH:MM, after start", title: "text", source: SOURCES }],
-          note: "What really happened, apart from the plan. Write it with usman did; entries never overlap, the newest wins.",
+          file: "<data folder>/actual-YYYY-MM-DD.json",
+          entries: [{ start: "HH:MM", end: "HH:MM, after start", title: "text", source: SOURCES, block: "the id of the block it was, or none; set by usman did" }],
+          note: "What really happened, apart from the plan. Write it with usman did. The newest wins where two overlap, except that two planned blocks can both be done in the same hour.",
+        },
+        seen: {
+          file: "<data folder>/seen-YYYY-MM-DD.json: what ActivityWatch saw, saved by the dashboard and usman day; made again as needed, never edited",
+        },
+        outcome: {
+          of: "each row in usman day --json",
+          outcome: { done: "it happened", missed: "someone said it didn't", skipped: "it couldn't, so it doesn't count", ask: "it's over and nobody said: ask the person, don't guess", ahead: "not over yet" },
+          how: { you: "a person or agent said so", seen: "the computer's windows named it for at least half its length", usual: "assumed: confirmed three times running with the person in the same place" },
         },
         streaks: {
-          file: "<usman where>/streaks.json",
+          file: "<data folder>/streaks.json",
           levers: { days: [{ date: "YYYY-MM-DD", score: "0..1", items: [{ name: "text", result: RESULTS }] }] },
           habits: [{ name: "text", card: "number, optional", days: [{ date: "YYYY-MM-DD", result: RESULTS }] }],
         },
         log: {
-          file: "<usman where>/log/YYYY-MM.jsonl, one event a line, append-only; the first saved version of each day's plan is in log/first/plan-YYYY-MM-DD.json",
+          file: "<data folder>/log/YYYY-MM.jsonl, one event a line, append-only; the first saved version of each day's plan is in log/first/plan-YYYY-MM-DD.json",
           event: { at: "real time, UTC ISO", local: "the same in the app's time zone", who: ["you", "agent", "sync"], why: "text or absent", what: ["plan", "actual", "streaks", "rules"], day: "YYYY-MM-DD the change was to", simulated: "true when NOW faked the clock", changes: [{ item: ["row", "field", "entry", "lever-day", "habit", "rules"], key: "a block's id, a field name, an entry's start, a date, a habit's name", before: "state before, absent if new", after: "state after, absent if removed" }] },
-          flags: "Every command that writes takes --why TEXT (the person's reason, in their words) and --by you|agent (default agent; usman did uses --source).",
-          ids: "Every block gets a permanent id (b_...) on its first save; it survives moves, renames and syncs. Leave it out for a new block; keep it when you rewrite a day with plan put.",
+          flags: "Every command that writes takes --why TEXT (the person's reason, in their words) and --by you|agent (default: you at a terminal, agent otherwise).",
+          ids: "Every block gets a permanent id (b_...) on its first save; it survives moves, renames and syncs. Leave it out for a new block; keep it when you rewrite a day with put.",
         },
         dates: "YYYY-MM-DD, today, tomorrow, yesterday, +N, -N",
         exitCodes: { 0: "ok", 1: "runtime error", 2: "bad usage", 3: "data broke a rule; nothing written" },
@@ -941,17 +938,37 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
   },
 }
 
+/** The commands a person needs day to day, in the order they'd need them; the rest is setup and agents' tools. */
+const DAILY = ["now", "day", "add", "edit", "rm", "did", "score", "habit"]
+const EXAMPLES: Record<string, string> = {
+  now: "usman now                              what's on, what's next",
+  day: "usman day [yesterday]                  the plan and what really happened",
+  add: 'usman add "Run" 17:00-18:00            add a block',
+  edit: "usman edit Run 18:00-19:00             move it (--lane habit, --skip, --missed)",
+  rm: "usman rm Run                           take it off",
+  did: 'usman did Run 17:20-18:00              log what you did, and when',
+  score: "usman score                            the curve, day by day",
+  habit: "usman habit                            streaks (habit add NAME)",
+}
 export function help(): string {
-  const width = Math.max(...Object.keys(COMMANDS).map((k) => k.length))
+  const rest = Object.keys(COMMANDS).filter((k) => !DAILY.includes(k.split(" ")[0]))
   return [
-    "usman: the daily dashboard, and a CLI for agents.",
+    "usman                                    the dashboard (press ? there for its keys)",
     "",
-    `  usman ${"".padEnd(width)}  Open the dashboard.`,
-    ...Object.entries(COMMANDS).map(([k, c]) => `  usman ${k.padEnd(width)}  ${c.summary}`),
+    ...DAILY.map((k) => EXAMPLES[k]),
     "",
-    "Add --json to any command for one JSON object on stdout. usman help COMMAND shows its usage.",
-    "Start with usman init. Data: usman where. Clock: NOW=2026-12-09T13:30 fakes it.",
+    `Also: ${rest.join(", ")}.`,
+    "usman help COMMAND explains one. --json on any command gives one JSON object. New here? usman init",
   ].join("\n")
+}
+
+/** Older names that still work, so an agent's habits don't break. */
+const ALIASES: Record<string, string> = { "plan add": "add", "plan edit": "edit", "plan rm": "rm", "plan set": "set", "plan put": "put", actual: "day", habits: "habit", rules: "rule", aw: "rule", calendars: "calendar", check: "doctor", where: "doctor" }
+const GONE: Record<string, string> = {
+  close: "days score themselves now. Say what got done with usman did NAME, or usman edit NAME --missed",
+  "habit log": "habits score themselves from their blocks. Say it with usman did NAME",
+  "plan copy": "use usman add; a block remembers its lane by name",
+  days: "use usman score, which lists every day",
 }
 
 /** Runs one command line; returns the exit code. */
@@ -960,16 +977,18 @@ export function runCli(argv: string[], io: Io): number {
   try {
     if (!argv.length || argv[0] === "help" || argv[0] === "--help" || argv[0] === "-h") {
       const topic = argv.slice(1).filter((x) => !x.startsWith("--")).join(" ")
-      const c = COMMANDS[topic]
+      const c = COMMANDS[ALIASES[topic] ?? topic]
       if (json) io.out(JSON.stringify({ ok: true, help: c ? { name: topic, usage: c.usage, summary: c.summary } : help() }))
       else io.out(c ? `${c.usage}\n\n${c.summary}` : help())
       return 0
     }
     const two = argv.length > 1 ? `${argv[0]} ${argv[1]}` : ""
-    const name = COMMANDS[two] ? two : argv[0]
+    const typed = COMMANDS[two] || ALIASES[two] || GONE[two] ? two : argv[0]
+    if (GONE[typed]) throw new UsageError(`usman ${typed} is gone: ${GONE[typed]}`)
+    const name = ALIASES[typed] ?? typed
     const cmd = COMMANDS[name]
     if (!cmd) throw new UsageError(`unknown command "${argv[0]}". Run usman help`)
-    const a = parse(argv.slice(name.split(" ").length))
+    const a = parse([...argv.slice(typed.split(" ").length), ...(typed === "check" || typed === "where" ? ["--offline"] : [])])
     json = has(a, "json")
     if (has(a, "help")) {
       io.out(json ? JSON.stringify({ ok: true, help: { name, usage: cmd.usage, summary: cmd.summary } }) : `${cmd.usage}\n\n${cmd.summary}`)

@@ -98,7 +98,7 @@ function keyed<T>(item: string, before: T[], after: T[], key: (x: T) => string):
   return out
 }
 
-const DAY_FIELDS = ["mode", "reminder", "signal", "next", "signalDone"] as const
+const DAY_FIELDS = ["mode", "reminder", "signal", "next", "signalDone", "removed"] as const
 
 /** A plan's changes: day-level fields, then blocks by their permanent id. */
 export function diffPlan(before: PlanFile | null, after: PlanFile): Diff[] {
@@ -112,8 +112,8 @@ export function diffPlan(before: PlanFile | null, after: PlanFile): Diff[] {
 }
 
 /** What-happened entries never overlap, so start time is a key; a trimmed entry shows as changed. */
-export function diffEntries<T extends { start: string }>(before: T[], after: T[]): Diff[] {
-  return keyed("entry", before, after, (e) => e.start)
+export function diffEntries<T extends { start: string; block?: string }>(before: T[], after: T[]): Diff[] {
+  return keyed("entry", before, after, (e) => (e.block && e.block !== "none" ? `${e.start} ${e.block}` : e.start))
 }
 
 /** Lever closes by date, habits by name (a habit's whole record, days included). */
@@ -192,7 +192,7 @@ export function describe(d: Diff): string {
     const parts: string[] = []
     if (a.start !== b.start || a.end !== b.end) parts.push(`moved ${a.start}-${a.end} → ${b.start}-${b.end}`)
     if (a.title !== b.title) parts.push(`renamed "${a.title}" → "${b.title}"`)
-    const other = (["kind", "cal", "lever", "card", "actual", "event", "moved", "skipped"] as const).filter((k) => a[k] !== b[k])
+    const other = (["kind", "cal", "lever", "card", "actual", "event", "moved", "skipped", "missed", "renamed"] as const).filter((k) => a[k] !== b[k])
     if (other.length) parts.push(`changed ${other.join(", ")}`)
     return `${b.title}: ${parts.join(", ") || "changed"}`
   }

@@ -4,7 +4,7 @@
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { assignIds, by, type Change, diffEntries, diffPlan, diffRules, diffStreaks, keepFirstPlan, record } from "./log.ts"
-import { addDays, type AllOf, type Cal, type CalEvent, eventRows, type Habit, type Kind, type LeverDay, type Plan, type Result, type Row, rowOf, type Streaks, toMin, zoned } from "./model.ts"
+import { addDays, type AllOf, type Cal, type CalEvent, eventRows, type Habit, type Kind, type LeverDay, nameOf, type Plan, type Result, type Row, rowOf, type Streaks, toMin, zoned } from "./model.ts"
 
 export const KINDS: Kind[] = ["fixed", "lever", "habit", "open", "buffer"]
 export const RESULTS: Result[] = ["Done", "Partly", "No"]
@@ -24,6 +24,8 @@ export interface PlanFile {
   next: string | undefined
   /** True once the signal was dealt with. Unset is open; after the day it reads as missed. */
   signalDone: boolean | undefined
+  /** Calendar events you took off this day: sync doesn't bring them back. */
+  removed: string[] | undefined
 }
 
 /** The one way to copy a day's plan: `p` with `patch` over it. Same reasons as rowOf in model.ts. */
@@ -36,12 +38,13 @@ export function planOf(f: PlanFile, p: Partial<PlanFile> = {}): PlanFile {
     signal: "signal" in p ? p.signal : f.signal,
     next: "next" in p ? p.next : f.next,
     signalDone: "signalDone" in p ? p.signalDone : f.signalDone,
+    removed: "removed" in p ? p.removed : f.removed,
   }
   return out
 }
 
 /** A day with no plan yet: no blocks, every field unset. */
-export const newPlan = (date: string): PlanFile => ({ date, rows: [], mode: undefined, reminder: undefined, signal: undefined, next: undefined, signalDone: undefined })
+export const newPlan = (date: string): PlanFile => ({ date, rows: [], mode: undefined, reminder: undefined, signal: undefined, next: undefined, signalDone: undefined, removed: undefined })
 
 /** A failed rule, with the field it's about. */
 export class DataError extends Error {
@@ -117,7 +120,7 @@ export function dirStamp(dir: string): number {
 }
 export function stamp(dir: string, ymd: string): string {
   const t = (p: string) => (existsSync(p) ? statSync(p).mtimeMs : 0)
-  return `${t(planPath(dir, ymd))}:${t(streaksPath(dir))}:${t(actualPath(dir, ymd))}:${t(rulesPath(dir))}`
+  return `${t(planPath(dir, ymd))}:${t(streaksPath(dir))}:${t(actualPath(dir, ymd))}:${t(seenPath(dir, ymd))}:${t(rulesPath(dir))}`
 }
 
 function readFile(path: string): unknown {
@@ -193,7 +196,11 @@ export function checkRow(raw: unknown, where = "row"): Row {
   const moved = r.moved === true && event !== undefined ? true : undefined
   if (r.skipped !== undefined && r.skipped !== null && typeof r.skipped !== "boolean") throw new DataError(`${where}.skipped`, "must be true or false")
   const skipped = r.skipped === true ? true : undefined
-  const row: AllOf<Row> = { start, end, title, kind, cal, lever: text("lever"), card, actual: text("actual"), event, moved, skipped, id }
+  if (r.missed !== undefined && r.missed !== null && typeof r.missed !== "boolean") throw new DataError(`${where}.missed`, "must be true or false")
+  const missed = r.missed === true && !skipped ? true : undefined
+  if (r.renamed !== undefined && r.renamed !== null && typeof r.renamed !== "boolean") throw new DataError(`${where}.renamed`, "must be true or false")
+  const renamed = r.renamed === true && event !== undefined ? true : undefined
+  const row: AllOf<Row> = { start, end, title, kind, cal, lever: text("lever"), card, actual: text("actual"), event, moved, skipped, missed, renamed, id }
   return row
 }
 
@@ -224,7 +231,9 @@ export function checkPlan(raw: unknown, ymd: string): PlanFile {
   // Done only means something for a signal that is there.
   const signalDone = p.signalDone === true && signal ? true : undefined
   // One literal in PlanFile's field order, so Node and the native build list keys alike.
-  const plan: AllOf<PlanFile> = { date: ymd, rows, mode, reminder, signal, next, signalDone }
+  if (p.removed !== undefined && p.removed !== null && !Array.isArray(p.removed)) throw new DataError("plan.removed", "must be a list of calendar event ids")
+  const gone = Array.isArray(p.removed) ? p.removed.map((x) => String(x)) : []
+  const plan: AllOf<PlanFile> = { date: ymd, rows, mode, reminder, signal, next, signalDone, removed: gone.length ? gone : undefined }
   return plan
 }
 
@@ -270,6 +279,13 @@ export interface Actual {
   end: string
   title: string
   source: Source
+  /** The planned block it was (blockKey), or "none" for something unplanned. Left out in older files: then the name decides. */
+  block?: string
+}
+/** The one way to copy an entry, for the same reasons as rowOf. */
+export function entryOf(e: Actual, p: Partial<Actual> = {}): Actual {
+  const out: AllOf<Actual> = { start: p.start ?? e.start, end: p.end ?? e.end, title: p.title ?? e.title, source: p.source ?? e.source, block: "block" in p ? p.block : e.block }
+  return out
 }
 export interface ActualFile {
   date: string
@@ -288,7 +304,9 @@ export function checkActual(raw: unknown, where = "entry"): Actual {
   if (!title) throw new DataError(`${where}.title`, "is required text")
   const source = (r.source ?? "agent") as Source
   if (!SOURCES.includes(source)) throw new DataError(`${where}.source`, `must be one of ${SOURCES.join(", ")}`)
-  return { start, end, title, source }
+  const block = typeof r.block === "string" && r.block.trim() ? r.block.trim() : undefined
+  const out: AllOf<Actual> = { start, end, title, source, block }
+  return out
 }
 
 function checkActualFile(raw: unknown, ymd: string): ActualFile {
@@ -331,7 +349,8 @@ const today = () => zoned(new Date()).ymd
 
 /**
  * Lays new stretches over the day: each one takes its span from whatever was there, trimming or
- * splitting older entries, so the newest word on a minute wins and entries never overlap.
+ * splitting older entries, so the newest word on a minute wins. Entries overlap only where a
+ * newer one covers another block's log whole.
  * A stretch titled "" only clears its span.
  */
 export function carve(entries: Actual[], add: Actual[]): Actual[] {
@@ -343,18 +362,78 @@ export function carve(entries: Actual[], add: Actual[]): Actual[] {
     for (const e of out) {
       const s = toMin(e.start)
       const t = toMin(e.end)
-      if (t <= a || s >= b) {
+      // A block's log can lose time to a newer one, but not all of it: two planned blocks can both
+      // be done in the same hour (writing at the piano), and one never makes the other undone.
+      const both = n.title !== "" && e.source !== "aw" && !!n.block && !!e.block && n.block !== "none" && e.block !== "none" && n.block !== e.block
+      if (t <= a || s >= b || (both && s >= a && t <= b)) {
         next.push(e)
         continue
       }
-      if (s < a) next.push({ start: e.start, end: n.start, title: e.title, source: e.source })
-      if (t > b) next.push({ start: n.end, end: e.end, title: e.title, source: e.source })
+      if (s < a) next.push(entryOf(e, { end: n.start }))
+      if (t > b) next.push(entryOf(e, { start: n.end }))
     }
     if (n.title) next.push(n)
     out = next
   }
   return out.sort((x, y) => toMin(x.start) - toMin(y.start))
 }
+
+// ---------- what the computer saw ----------
+/** ActivityWatch's day as stretches, saved so a past day still scores when nobody was looking. */
+export interface SeenFile {
+  date: string
+  /** The minute of the day it was read up to; 1440 once the day is over. */
+  until: number
+  entries: Actual[]
+}
+export const seenPath = (dir: string, ymd: string) => join(dir, `seen-${ymd}.json`)
+/** A day's saved stretches, or null. They can be read again from ActivityWatch, so a broken file is just missing. */
+export function readSeen(dir: string, ymd: string): SeenFile | null {
+  const path = seenPath(dir, ymd)
+  if (!existsSync(path)) return null
+  try {
+    const raw = readFile(path) as { until?: unknown }
+    return { date: ymd, until: Number(raw.until) || 0, entries: checkActualFile(raw, ymd).entries }
+  } catch {
+    return null
+  }
+}
+/** Saves a day's stretches if they changed. Not in the change log: nobody decided anything. */
+export function writeSeen(dir: string, file: SeenFile): void {
+  const old = readSeen(dir, file.date)
+  if (old && old.until === file.until && JSON.stringify(old.entries) === JSON.stringify(file.entries)) return
+  writeJson(seenPath(dir, file.date), file)
+}
+
+// ---------- blocks you've had before ----------
+/** What a block of some name was last time: its lane and labels, so a new one doesn't need setting up again. */
+export interface Known {
+  title: string
+  kind: Kind
+  lever: string | undefined
+  card: number | undefined
+  minutes: number
+}
+let knownFor = ""
+let knownBlocks = new Map<string, Known>()
+/** Every block name in the last 60 plan files before `ymd`, newest first. */
+export function known(dir: string, ymd: string): Map<string, Known> {
+  const key = `${dir}|${ymd}|${dirStamp(dir)}`
+  if (key === knownFor) return knownBlocks
+  const out = new Map<string, Known>()
+  for (const d of planDates(dir).filter((x) => x < ymd).slice(-60).reverse()) {
+    const file = quietly(() => readPlan(dir, d), null)
+    for (const r of file ? file.rows : []) {
+      const k = nameOf(r.title)
+      if (!out.has(k)) out.set(k, { title: r.title, kind: r.kind, lever: r.lever, card: r.card, minutes: toMin(r.end) - toMin(r.start) })
+    }
+  }
+  knownFor = key
+  knownBlocks = out
+  return out
+}
+/** A calendar event's block in the lane you last gave that name. */
+const likeBefore = (r: Row, k: Known | undefined): Row => (k ? rowOf(r, { kind: k.kind, lever: r.lever ?? k.lever, card: r.card ?? k.card }) : r)
 
 // ---------- ActivityWatch naming rules ----------
 /** A rule names windows: label, and an app and/or title pattern (case-blind regex). First match wins. */
@@ -505,8 +584,9 @@ export function scoreItems(items: { name: string; result: Result }[]): number {
  * `sources` ("hey", "ics:<name>") are the calendars set up now. A block whose event comes from a
  * calendar that isn't (it was removed from the config) is left as it is, never deleted.
  */
-export function syncPlan(file: PlanFile, events: CalEvent[], ymd: string, sources: string[] | null = null): { plan: PlanFile; changed: boolean } {
-  const hey = eventRows(events, ymd)
+export function syncPlan(file: PlanFile, events: CalEvent[], ymd: string, sources: string[] | null = null, before: Map<string, Known> = new Map<string, Known>()): { plan: PlanFile; changed: boolean } {
+  const gone = file.removed ?? []
+  const hey = eventRows(events, ymd).filter((h) => h.event === undefined || !gone.includes(h.event))
   const live = (ev: string) => sources === null || sources.includes(ev.startsWith("hey:") ? "hey" : ev.split(":").slice(0, 2).join(":"))
   const ids = new Set<string>()
   for (const h of hey) if (h.event !== undefined) ids.add(h.event)
@@ -543,18 +623,19 @@ export function syncPlan(file: PlanFile, events: CalEvent[], ymd: string, source
     if (!h) continue // the event left this day: deleted, or moved to another day
     // A block moved here keeps its own time until the calendar catches up; then the calendar owns it again.
     const keep = r.moved === true && (h.start !== r.start || h.end !== r.end)
-    out.push(rowOf(r, { start: keep ? r.start : h.start, end: keep ? r.end : h.end, title: h.title, cal: h.cal ?? r.cal, card: r.card ?? h.card, moved: keep ? true : undefined }))
+    const named = r.renamed === true && h.title !== r.title
+    out.push(rowOf(r, { start: keep ? r.start : h.start, end: keep ? r.end : h.end, title: named ? r.title : h.title, cal: h.cal ?? r.cal, card: r.card ?? h.card, moved: keep ? true : undefined, renamed: named ? true : undefined }))
   }
-  for (const h of hey) if (h.event !== undefined && !taken.has(h.event)) out.push(h)
+  for (const h of hey) if (h.event !== undefined && !taken.has(h.event)) out.push(likeBefore(h, before.get(nameOf(h.title))))
   const plan = planOf(file, { rows: out.sort(byStart) })
   return { plan, changed: JSON.stringify(plan.rows) !== JSON.stringify(file.rows) }
 }
 
-/** Syncs a day's plan file (if it has one) with fresh calendar events; writes only on a change. */
-export function syncPlanFile(dir: string, ymd: string, events: CalEvent[], sources: string[] | null = null): { synced: boolean; changed: boolean } {
-  const file = readPlan(dir, ymd)
+/** Syncs a day's plan file with fresh calendar events; writes only on a change. `create` starts the file when the day has none. */
+export function syncPlanFile(dir: string, ymd: string, events: CalEvent[], sources: string[] | null = null, create = false): { synced: boolean; changed: boolean } {
+  const file = readPlan(dir, ymd) ?? (create ? newPlan(ymd) : null)
   if (!file) return { synced: false, changed: false }
-  const { plan, changed } = syncPlan(file, events, ymd, sources)
+  const { plan, changed } = syncPlan(file, events, ymd, sources, known(dir, ymd))
   if (changed) writePlan(dir, plan, by("sync"))
   return { synced: true, changed }
 }
@@ -571,6 +652,8 @@ export function loadPlan(dir: string, ymd: string, events: CalEvent[]): { plan: 
   } catch (err) {
     error = (err as Error).message
   }
-  const rows = eventRows(events, ymd)
+  const calendar = eventRows(events, ymd)
+  const before = calendar.length ? known(dir, ymd) : new Map<string, Known>()
+  const rows = calendar.map((r) => likeBefore(r, before.get(nameOf(r.title))))
   return { plan: { date: ymd, rows, source: rows.length ? "calendar" : "none" }, error }
 }

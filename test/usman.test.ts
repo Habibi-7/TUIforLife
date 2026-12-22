@@ -66,12 +66,14 @@ test("compounding: Dec 8 is p = 1.00438; a missed day is x0.99, a full day x1.01
   assert.ok(Math.abs(f[1].p - pts[0].p * 1.01) < 1e-12)
 })
 
-test("compounding panel shows p and the note; g cycles year, log, month", () => {
+test("compounding panel shows p and the note; g cycles so far, year, log, month", () => {
   const { app } = setup()
-  assert.ok(app.find("COMPOUNDING  1 year"))
+  assert.ok(app.find("COMPOUNDING  so far"))
   // Dec 8's close (67%), then today so far: two levers over and not marked done.
   assert.ok(app.find("p 0.9943  -0.57% since Dec 8"))
   assert.ok(app.find("Down 0.6% this week."))
+  app.press("g")
+  assert.ok(app.find("COMPOUNDING  1 year"))
   app.press("g")
   assert.ok(app.find("1 year, log"))
   app.press("g")
@@ -214,7 +216,7 @@ test("reminder sits under the habits at the bottom right; narrow screens keep it
   assert.ok(app.find("REMINDER"))
   assert.ok(app.find("Calculus exam prep  13:20-14:20  School  Lever: Learn"))
   app.resize(100, 30)
-  const help = must(app.find("t today"), "the key help")
+  const help = must(app.find("n new"), "the key help")
   const low = must(app.find("Crunches + push-ups in breaks"), "the reminder")
   assert.equal(help.y, low.y + 1, "in the footer, above the key help")
 })
@@ -237,7 +239,7 @@ test("heat map shows the Dec 8 cell; habit streaks count Done, Partly breaks", (
   assert.ok(right.endsWith("■ ■ ·"), right)
 })
 
-test("keys: days, today, selection, Enter opens a card; v lists, no calendar dots", () => {
+test("keys: days, today, selection, o opens a card; v lists, no calendar dots", () => {
   const { app, opened } = setup()
   app.press("right")
   assert.ok(app.find("Thu Dec 10, 2026"))
@@ -245,14 +247,14 @@ test("keys: days, today, selection, Enter opens a card; v lists, no calendar dot
   assert.ok(app.find("Wed Dec 9, 2026"))
   // From Calculus, down reaches Statistics & Data, which has no card.
   app.press("down")
-  app.press("enter")
+  app.press("o")
   assert.ok(app.find("This block has no card."))
   assert.deepEqual(opened, [])
   // Up twice reaches Usman project, card 13.
   app.press("up")
   app.press("up")
   assert.ok(app.find("Usman project  12:45-13:20"))
-  app.press("enter")
+  app.press("o")
   assert.deepEqual(opened, ["https://cards.example.com/c/13"])
   app.press("v")
   assert.ok(app.find("12:45-13:20 "), "the list shows time ranges")

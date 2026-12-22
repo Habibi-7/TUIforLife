@@ -43,6 +43,10 @@ export interface Row {
   moved?: boolean
   /** Didn't happen for a reason outside the plan (gym closed, class cancelled): left out of the day's score instead of counting as not done. */
   skipped?: boolean
+  /** You said it didn't happen: no evidence overrides that, and it isn't asked about again. */
+  missed?: boolean
+  /** Its title was changed here, not in the calendar: sync keeps it until the calendar has the same one. */
+  renamed?: boolean
   /** Permanent: set when the block is first saved, kept through moves, renames and syncs. */
   id?: string
 }
@@ -68,6 +72,8 @@ export function rowOf<T extends Row>(r: T, p: Partial<Row> = {}): Row {
     event: "event" in p ? p.event : r.event,
     moved: "moved" in p ? p.moved : r.moved,
     skipped: "skipped" in p ? p.skipped : r.skipped,
+    missed: "missed" in p ? p.missed : r.missed,
+    renamed: "renamed" in p ? p.renamed : r.renamed,
     id: "id" in p ? p.id : r.id,
   }
   return out
@@ -122,6 +128,14 @@ export interface Streaks {
   habits: Habit[]
   /** Days where everything that would count was skipped: p stays where it was. Computed from the plans, never saved. */
   excused?: string[]
+}
+
+/** How a block is named by what's written about it: its permanent id, else its calendar event, else its start and title. */
+export const blockKey = (r: Row): string => r.id ?? r.event ?? `${r.start} ${r.title}`
+/** A title down to what it names: "Build: Herman (13)" and "herman" are the same thing. */
+export function nameOf(title: string): string {
+  const bare = title.toLowerCase().replace(/\([^)]*\)/g, " ").replace(/^\s*[a-z]+:\s+/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+  return bare || title.trim().toLowerCase()
 }
 
 // ---------- time ----------
@@ -273,6 +287,8 @@ export function eventRows(events: CalEvent[], ymd: string): Row[] {
       event: e.id,
       moved: undefined,
       skipped: undefined,
+      missed: undefined,
+      renamed: undefined,
       id: undefined,
     }
     rows.push(row)
@@ -366,10 +382,10 @@ export function signalStatus(signal: string | undefined, done: boolean | undefin
  * "15:30-17:00" sets both ends; "15:30" (or "1530") moves the start and keeps the length;
  * "45m", "1h", "1h30" or "90" sets the length and keeps the start; "+15" or "-30" shifts the whole block.
  */
-export function parseTimeEdit(input: string, start: string, end: string): { start: string; end: string } | string {
+export function parseTimeEdit(input: string, start: string, end: string, now?: number): { start: string; end: string } | string {
   const s0 = toMin(start)
   const len = toMin(end) - s0
-  const t = input.trim().toLowerCase().replace(/\s+/g, "")
+  const t = input.trim().toLowerCase().replace(/\s+/g, "").replace(/now/, now === undefined ? "now" : hm(now))
   const clock = (x: string): number => {
     const m = /^(\d{1,2}):?(\d{2})$/.exec(x)
     if (!m) return NaN

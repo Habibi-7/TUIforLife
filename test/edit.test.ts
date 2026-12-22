@@ -84,33 +84,30 @@ test("plan edit: a new time on a calendar block marks it moved; --clear moved ha
   assert.equal(readPlan(d, "2026-12-09")!.rows.find((r) => r.title === "Biology Lecture")!.moved, undefined)
 })
 
-test("dashboard: e opens the time field, Enter saves, Esc cancels; a double-click opens it too", () => {
+test("dashboard: e opens the form on its time, Enter saves, Esc cancels; a double-click opens it too", () => {
   const d = dir()
   const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   const biology = () => readPlan(d, "2026-12-09")!.rows.find((r) => r.title === "Biology Lecture")!
   // Select Biology Lecture (10:00) with the arrows, from Calculus (13:20, current).
-  for (let k = 0; k < 6 && !app.find("Time for"); k++) {
+  for (let k = 0; k < 10 && !app.find("Change Biology"); k++) {
+    app.press("escape")
     app.press("up")
     app.press("e")
-    if (app.find("Time for Biology")) break
-    app.press("escape")
   }
-  assert.ok(app.find("Time for Biology Lecture: 10:00-10:50"), "the field starts with the block's time")
-  for (let k = 0; k < 11; k++) app.press("backspace")
+  assert.ok(app.find("10:00-10:50▏"), "the form opens on the block's time")
   app.type("+30")
   app.press("enter")
   assert.equal(biology().start, "10:30")
   assert.equal(biology().end, "11:20")
-  assert.ok(!app.find("Time for"), "the field closes")
+  assert.ok(!app.find("Change Biology"), "the form closes")
   // Esc leaves it as it was.
   app.press("e")
   app.type("45m")
   app.press("escape")
   assert.equal(biology().end, "11:20")
-  // A bad time says why and keeps the field open.
+  // A bad time says why and keeps the form open.
   app.press("e")
-  for (let k = 0; k < 11; k++) app.press("backspace")
   app.type("12:00-11:00")
   app.press("enter")
   assert.ok(app.find("The end has to come after the start."))
@@ -121,5 +118,5 @@ test("dashboard: e opens the time field, Enter saves, Esc cancels; a double-clic
   const click = { name: "mouse" as const, text: "", mouse: { action: "press" as const, button: "left" as const, x: at.x + 2, y: at.y } }
   usman.keys(click as never)
   usman.keys(click as never)
-  assert.equal(must(usman.state.edit, "a double-click opens the field").text.split("-")[0], "14:30")
+  assert.equal(must(usman.state.form, "a double-click opens the form").fields[1].text.split("-")[0], "14:30")
 })

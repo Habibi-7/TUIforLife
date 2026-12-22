@@ -3,7 +3,7 @@
 // and never writes to it. Guesses are recomputed on each read; only what a person or agent writes
 // with `usman did` is stored, and it always beats a guess.
 import { execFile, execFileSync } from "node:child_process"
-import { addDays, hm, type Row, toMin, zoned } from "./model.ts"
+import { addDays, blockKey, hm, type Row, toMin, zoned } from "./model.ts"
 import type { Actual, NameRule as Rule } from "./store.ts"
 
 export const AW_URL = "http://localhost:5600/api/0"
@@ -188,8 +188,14 @@ export function labelOf(app: string, title: string, rules: Rule[], url = ""): st
   return app
 }
 
-/** Words that say what something is about, for matching stretches to planned blocks. */
-const STOP = new Set(["with", "from", "this", "that", "your", "into", "about", "aside", "pinned", "school", "personal", "work", "home", "new", "tab", "untitled", "google", "chrome", "summary", "update", "the", "and", "for"])
+/** Words that say what something is about, for telling which planned block a window was. */
+const STOP = new Set(["with", "from", "this", "that", "your", "into", "about", "aside", "pinned", "school", "personal", "work", "home", "new", "tab", "untitled", "google", "chrome", "summary", "update", "the", "and", "for", "love", "friends"])
+/** Words too common to name one block: they count while it's planned, not at any hour. */
+const COMMON = new Set(["build", "learn", "read", "reading", "research", "write", "writing", "study", "practice", "project", "meeting", "review", "exam", "paper", "papers", "book", "guide", "full", "start", "plan", "prep", "report", "class", "homework", "lecture", "human", "topics", "lost", "final", "demo", "campus", "timed", "triage", "music", "speaking", "camera", "lunch", "dinner", "brunch", "gym", "workout", "call"])
+/** Windows that list your blocks by name: looking at a task isn't doing it. */
+const TRACKERS = /app\.fizzy\.do|\bfizzy\b|app\.hey\.com|calendar\.google|\bcalendar\b/i
+/** Minutes around a block where its common words still count. */
+const AROUND = 30
 export function words(s: string): string[] {
   return (s.toLowerCase().match(/[a-z0-9]+/g) || []).filter((w) => w.length >= 4 && !STOP.has(w))
 }
@@ -198,8 +204,9 @@ export function words(s: string): string[] {
  * What the computer saw on a local day, as stretches: each minute goes to the label with the most
  * active seconds in it (away when the screen was locked or AFK said so); runs of a label become
  * stretches; blips under MIN_STRETCH minutes fold into the stretch before them, and gaps of a
- * minute or two inside one label close up. A stretch whose windows mention a planned block it
- * overlaps (a word of the block's title in a title or URL) takes the block's title.
+ * minute or two inside one label close up. A minute whose windows name a planned block carries
+ * that block's key: any word of its title while it's planned, or, for a block that isn't a habit,
+ * a word that names only it ("herman") at any hour.
  */
 export function awStretches(day: AwDay, ymd: string, rules: Rule[], plan: Row[] = []): Actual[] {
   const secs = new Map<number, Map<string, number>>()
@@ -266,7 +273,7 @@ export function awStretches(day: AwDay, ymd: string, rules: Rule[], plan: Row[] 
       let row = secs.get(m)
       if (!row) secs.set(m, (row = new Map()))
       row.set(label, (row.get(label) ?? 0) + s)
-      if (title !== privateLabel) note(m, `${title} ${url}`)
+      if (title !== privateLabel && !TRACKERS.test(`${title} ${url}`)) note(m, `${title} ${url}`)
     })
   }
   const minute: (string | null)[] = []
@@ -285,83 +292,50 @@ export function awStretches(day: AwDay, ymd: string, rules: Rule[], plan: Row[] 
       }
     minute.push(total >= 20 && (away.get(m) ?? 0) < 30 ? best : null)
   }
-  // Runs of one label.
-  let runs: { a: number; b: number; label: string }[] = []
+  // Which planned block each minute was, when its windows say so.
+  const about: string[] = minute.map(() => "")
+  const wanted = plan.map((r) => ({ key: blockKey(r), a: toMin(r.start), b: toMin(r.end), any: words(r.title), own: r.kind === "habit" ? [] : words(r.title).filter((w) => !COMMON.has(w)) }))
+  for (let m = 0; m < 1440; m++) {
+    const said = seen.get(m)
+    if (minute[m] === null || !said) continue
+    let near = Infinity
+    for (const w of wanted) {
+      const gap = m < w.a ? w.a - m : m >= w.b ? m - w.b + 1 : 0
+      if (gap >= near || !(gap <= AROUND ? w.any : w.own).some((x) => said.has(x))) continue
+      near = gap
+      about[m] = w.key
+    }
+  }
+  // A glance elsewhere inside one block's work is still that work.
+  let from = -1
+  for (let m = 0; m < 1440; m++) {
+    if (!about[m]) continue
+    if (from >= 0 && m - from <= MIN_STRETCH && about[from] === about[m]) for (let k = from + 1; k < m; k++) about[k] = about[m]
+    from = m
+  }
+  // Runs of one label and block.
+  interface Run {
+    a: number
+    b: number
+    label: string
+    block: string
+  }
+  const same = (x: Run, y: Run) => (x.block || y.block ? x.block === y.block : x.label === y.label)
+  const runs: Run[] = []
   for (let m = 0; m < 1440; m++) {
     const l = minute[m]
     if (l === null) continue
+    const r: Run = { a: m, b: m + 1, label: l, block: about[m] }
     const last = runs[runs.length - 1]
-    if (last && last.label === l && m - last.b <= 2) last.b = m + 1
-    else runs.push({ a: m, b: m + 1, label: l })
+    if (last && same(last, r) && m - last.b <= 2) last.b = m + 1
+    else runs.push(r)
   }
   // Fold blips into the stretch before them when they touch it; then join neighbors of one label.
-  const fold = (list: typeof runs) => {
-    const out: typeof runs = []
-    for (const r of list) {
-      const last = out[out.length - 1]
-      if (last && r.b - r.a < MIN_STRETCH && r.a - last.b <= 2) last.b = r.b
-      else if (last && last.label === r.label && r.a - last.b <= 2) last.b = r.b
-      else out.push({ a: r.a, b: r.b, label: r.label })
-    }
-    return out
+  const out: Run[] = []
+  for (const r of runs) {
+    const last = out[out.length - 1]
+    if (last && r.a - last.b <= 2 && (r.b - r.a < MIN_STRETCH || same(last, r))) last.b = r.b
+    else out.push(r)
   }
-  runs = fold(runs).filter((r) => r.b - r.a >= MIN_STRETCH)
-  // Name a stretch after the planned block it was about, when its windows say so.
-  if (plan.length) {
-    for (const r of runs) {
-      const said = new Set<string>()
-      for (let m = r.a; m < r.b; m++) for (const w of seen.get(m) ?? []) said.add(w)
-      let best: Row | null = null
-      let most = 0
-      for (const row of plan) {
-        const o = Math.min(r.b, toMin(row.end)) - Math.max(r.a, toMin(row.start))
-        if (o <= 0 || !words(row.title).some((w) => said.has(w))) continue
-        if (o > most) {
-          most = o
-          best = row
-        }
-      }
-      if (best) r.label = best.title
-    }
-    runs = fold(runs)
-  }
-  return runs.map((r): Actual => ({ start: hm(r.a), end: hm(Math.min(r.b, 1439)), title: r.label, source: "aw" }))
-}
-
-/**
- * Whether what happened is the planned block: its title contains the block's (or the other way
- * round), or they share a word (4+ letters, not a filler word). The one rule every view uses.
- */
-export function matches(blockTitle: string, entryTitle: string): boolean {
-  if (sameName(blockTitle, entryTitle)) return true
-  const key = new Set(words(blockTitle))
-  return words(entryTitle).some((w) => key.has(w))
-}
-
-/** The same thing by name: one title contains the other. Stricter than `matches`, which also takes a shared word. */
-function sameName(blockTitle: string, entryTitle: string): boolean {
-  const b = blockTitle.trim().toLowerCase()
-  const t = entryTitle.trim().toLowerCase()
-  return b !== "" && t !== "" && (t.includes(b) || b.includes(t))
-}
-
-/**
- * Whether a block got done. Done when something written (you or an agent) by the block's name is
- * on the day at any time: earlier or later than planned still counts, and the actual layer keeps
- * the real time. Otherwise done when a written entry that matches overlaps it, or when
- * ActivityWatch's matching guesses cover at least half of it.
- */
-export function outcome(row: Row, entries: Actual[]): "done" | "missed" {
-  if (entries.some((a) => a.source !== "aw" && sameName(row.title, a.title))) return "done"
-  const s = toMin(row.start)
-  const e = toMin(row.end)
-  let covered = 0
-  for (const a of entries) {
-    const overlap = Math.min(e, toMin(a.end)) - Math.max(s, toMin(a.start))
-    if (overlap <= 0) continue
-    if (!matches(row.title, a.title)) continue
-    if (a.source !== "aw") return "done"
-    covered += overlap
-  }
-  return covered * 2 >= e - s ? "done" : "missed"
+  return out.filter((r) => r.b - r.a >= MIN_STRETCH).map((r): Actual => ({ start: hm(r.a), end: hm(Math.min(r.b, 1439)), title: r.label, source: "aw", block: r.block || undefined }))
 }

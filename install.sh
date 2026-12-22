@@ -56,5 +56,5 @@ if [ "${USMAN_NO_LINK:-}" != "1" ]; then
   fi
 fi
 
-# Data lives in one folder shared by every copy (usman where); the first run moves an older data/ there.
-"$TARGET" check >/dev/null && say "ready. Data: $("$TARGET" where | head -1). New here? Run: usman init" || die "installed, but 'usman check' found a problem: run it to see"
+# Data lives in one folder shared by every copy (usman doctor shows it); the first run moves an older data/ there.
+"$TARGET" score >/dev/null && say "ready. New here? Run: usman init. Check everything: usman doctor" || die "installed, but it doesn't start: run usman doctor to see why"

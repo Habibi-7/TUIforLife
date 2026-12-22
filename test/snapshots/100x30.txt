@@ -4,7 +4,7 @@
        FIXED                        LEVERS                       HABITS              LIFE
                                     ╵⢽⢝⢽⢝⢝⢝⢕⠝⢕⠕⠅⠕⠅⠕⠅⠕⠅⠁⠅⠁⠅⠁ ⠁ ⠁                                    ↑
  12:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄12:05 Lunch  ┄┄
-                                    12:45 Usman project                              ╵⢝⢝⢝⢕⠕⠅⠕⠅⠁⠄⠁
+                                    12:45 ? Usman project                            ╵⢝⢝⢝⢕⠕⠅⠕⠅⠁⠄⠁
  13:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄13:20 Calculus exam prep    ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
  ── 13:30 ──────────────────────────┃───────────────────────────────────────────────────────────────
  14:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄╹⢽⢿⢽⢝⢵⢝⢕⢝⢕⠕⢕⠕⠅⠕⠅⠅⠅⠅⠅⠁⠄⠁⠄⠁ ⠁ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
@@ -14,17 +14,17 @@
  16:00 ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
                                                                                                    ↓
 
- COMPOUNDING  1 year                         g   │ LEVERS last 8 weeks
-   38×                            1%/day → 37.8× │ Mon · · · · · · · ·   Wed 12-09
-                                           ⣠⢴⢽⢝⢕ │     · · · · · · · ■   0%
-                                       ⢀⣠⢴⢿⢽⢝⢕⠝⢕ │ Wed · · · · · · · ■   □ Library Job: weekly rep…
-                                  ⢀⣀⢤⢴⢾⢽⢝⢝⠝⠕⠕⠅⠕⠅ │     · · · · · · ·     □ Usman project
-                         ⣀⣀⣀⢤⢤⢴⢶⢖⢝⠝⢝⠝⠕⠕⠅⠕⠅⠕⠅⠁⠅⠁⠅ │ Fri · · · · · · ·
-  0.00 ⢶⢤⢤⢤⢤⢤⢶⢶⢶⢶⢶⢶⢶⢾⢽⠟⢽⠝⠝⠽⠝⠝⠥⠑⠅⠱⠅⠅⠥⠁⠅⠡⠅⠅⠥⠁⠅⠡⠅⠅⠤ │     · · · · · · ·
-       Dec 8                           Dec 7 '27 │ Sun · · · · · · ·
+ COMPOUNDING  so far                         g   │ LEVERS last 8 weeks
+  1.01   ⢀⡔⠁                                     │ Mon · · · · · · · ·   Wed 12-09
+        ⣠⢪⡄                                      │     · · · · · · · ■   0%
+  1.00 ⣽⢟⢝⡱⣀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ │ Wed · · · · · · · ■   □ Library Job: weekly rep…
+       ⢕⠝⢕ ⠈⢦⡄                                   │     · · · · · · ·     □ Usman project
+       ⠅⠅⠅⠝⢕⠝                                    │ Fri · · · · · · ·
+  0.98 ⠁⠁⠅⠁⠅⠁                                    │     · · · · · · ·
+       Dec 8                              Dec 21 │ Sun · · · · · · ·
  p 0.9943  -0.57% since Dec 8                    │
  Down 0.6% this week. Levers slipped.            │
 
  Calculus exam prep  13:20-14:20  School  Lever: Learn
  ◆ Crunches + push-ups in breaks (card 48)
- ↑↓ select  ←→ day  t today  v list  f cards  d done  x skip  s signal  r refresh  ⏎ open  q quit
+ ↑↓ select  ←→ day  n new  e edit  d done  l log  c confirm  x skip  D delete  ? all keys  q quit

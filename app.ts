@@ -55,6 +55,7 @@ if (args.length) {
     hasCommand,
     fetchAw: fetchAwSync,
     clock,
+    person: process.stdout.isTTY === true,
     out: (s) => process.stdout.write(s + "\n"),
     err: (s) => process.stderr.write(s + "\n"),
     stdin: () => readFileSync("/dev/stdin", "utf8"),
