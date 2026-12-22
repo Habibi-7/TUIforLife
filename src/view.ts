@@ -1,6 +1,6 @@
 // The usman screen: header, layered calendar (or a flat list), side panel, footer.
 // createUsman returns the view and key handler; app.ts runs them, the test drives them headlessly.
-// The look: neutral text on the terminal's own background, one gold accent for levers, and
+// The look: neutral text on the terminal's own background, a soft red for levers, and
 // texture from ordered dithering (src/pixels.ts) instead of filled backgrounds.
 import { type Color, type Frame, type Key, type Rect, split, type StyleInput, text, truncate } from "tui"
 import { join } from "node:path"
@@ -18,7 +18,7 @@ import {
   habitStats,
   hm,
   type Kind,
-  leverScore,
+  type LeverDay,
   longDate,
   nowPosition,
   parseTimeEdit,
@@ -67,11 +67,11 @@ interface Deps {
 const TXT = { primary: "#e9e7ff", secondary: "#a09cc6", faint: "#5d5a80" } as const
 const LAV = "#9aa5ff" as Color
 const RED = "#ff4d5e" as Color
-/** What actually happened: red, solid where the plan is dotted lavender. */
+/** What actually happened: red, a solid bar where the plan is dots. */
 const REAL = RED
 const REAL_DIM = "#a8434f" as Color
 const REAL_BG = "#2a1519" as Color
-/** ActivityWatch's guesses: blue, apart from the red of what you or an agent wrote, and the plan's lavender. */
+/** ActivityWatch's guesses: blue, apart from the red of what you or an agent wrote, and the plan's dots. */
 const GUESS = "#4fb3ff" as Color
 /** The list view's verdict on past blocks: green when it happened, red when it didn't. */
 export const DONE = "#4cc38a" as Color
@@ -80,8 +80,8 @@ export const MISSED = RED
 export const ASK = "#e0b060" as Color
 const GUESS_DIM = "#3a7fb4" as Color
 const GUESS_BG = "#0f1f2d" as Color
-/** Levers are the one accent: lavender blue. */
-const LEVER: Color = LAV
+/** Lever blocks: a soft red, lighter than the red of what happened and of now. */
+const LEVER: Color = "#ff8a95"
 export const CUR_BG: Color = "#1d1c38"
 /** The focused (selected) block: a dark shade on a light terminal, a lighter one on a dark terminal. */
 export const SEL_BG: Color = "#17162b"
@@ -105,6 +105,8 @@ let selMark: Color = SEL_MARK_DARK
 const RAMP = {
   lav: [-1, 0x1b1c3d, 0x2c3070, 0x4750b0, 0x7681ea, 0x9aa5ff, 0xc9ceff, 0xeeeeff],
   red: [-1, 0x2a0c18, 0x55142a, 0x8f1f3a, 0xd23a52, 0xff4d5e, 0xff8a95],
+  lever: [-1, 0x6a1f33, 0xa52e47, 0xe0475e, 0xff8a95],
+  block: [-1, 0x343a8c, 0x5560cc, 0x8a94f5, 0xb4bbff],
   dim: [-1, 0x2a2945, 0x3a3860, 0x4d4b78],
 }
 /** Ramps for calendars with no color of their own, handed out in the config's order. */
@@ -112,7 +114,7 @@ const CAL_RAMPS = [
   [-1, 0x6a1f33, 0xa52e47, 0xe0475e],
   [-1, 0x343a8c, 0x5560cc, 0x8a94f5],
   [-1, 0x5e2c56, 0x91467f, 0xc46aa8],
-  [-1, 0x403e70, 0x64629c, 0x9391c8],
+  [-1, 0x2f4fa8, 0x4a74dc, 0x7aa5ff],
   [-1, 0x1f4a4a, 0x2e7373, 0x4fb0a8],
   [-1, 0x5a4a1f, 0x8c7330, 0xc9a54a],
 ]
@@ -140,6 +142,7 @@ const S = {
   grind: { fg: RED, bold: true } as StyleInput,
   play: { fg: LAV, bold: true } as StyleInput,
   leverText: { fg: LEVER, bold: true } as StyleInput,
+  score: { fg: LAV, bold: true } as StyleInput,
   nowLabel: { fg: RED, bold: true } as StyleInput,
   nowLine: { fg: RED } as StyleInput,
   free: { fg: LAV, bold: true } as StyleInput,
@@ -349,6 +352,17 @@ export function createUsman(deps: Deps) {
     return shown.past
   }
   const streaks = (): Streaks => past().streaks
+  /** The lever days to show. Today counts every lever on it, not only those whose time has passed. */
+  function leverDays(): LeverDay[] {
+    const today = past().today
+    const days = streaks().levers.days
+    return today ? [...days.filter((d) => d.date !== today.day.date), today.day] : days
+  }
+  /** Levers still to do on a day: only today has any. */
+  const leversLeft = (ymd: string): number => {
+    const today = past().today
+    return today && today.day.date === ymd ? today.left : 0
+  }
   const verdictsFor = (ymd: string): Verdict[] => verdictsOf(past(), deps.dataDir, ymd, deps.clock(), st.cache.calendar.events)
   /** Saves what the computer saw on a day; a disk that can't be written loses nothing but this copy. */
   function see(ymd: string, aw: AwDay) {
@@ -500,10 +514,11 @@ export function createUsman(deps: Deps) {
     text(frame, barX - 4, r.y, "day", S.faint)
     dayBar(frame, { x: barX, y: r.y, columns: barW, rows: 1 }, frac)
     text(frame, pctX, r.y, pct, S.secondary)
-    const lv = leverScore(streaks(), st.day)
-    const lvText = `levers ${lv === null ? "—" : Math.round(lv * 100) + "%"}`
+    const lv = leverDays().find((d) => d.date === st.day)?.score ?? null
+    const left = leversLeft(st.day)
+    const lvText = `levers ${lv === null ? "—" : Math.round(lv * 100) + "%"}${left ? `, ${left} left` : ""}`
     const lvX = barX - 7 - lvText.length
-    if (lvX > x + 4) text(frame, lvX, r.y, lvText, lv === null ? S.faint : S.leverText)
+    if (lvX > x + 4) text(frame, lvX, r.y, lvText, lv === null ? S.faint : S.score)
   }
 
   /** Done part: lavender thickening toward now, with a red edge. Rest: a dim dithered track. */
@@ -962,6 +977,7 @@ export function createUsman(deps: Deps) {
   function rowStyle(row: Row, isPast: boolean, bg: Color | undefined, bold = false): StyleInput {
     if (isPast) return { fg: TXT.faint, bg }
     if (row.kind === "lever") return { fg: LEVER, bg, bold: true }
+    if (row.kind === "habit") return { fg: LAV, bg, bold: true }
     return { fg: row.kind === "open" || row.kind === "buffer" ? TXT.secondary : TXT.primary, bg, bold }
   }
 
@@ -1066,8 +1082,8 @@ export function createUsman(deps: Deps) {
       if (bodyRows > 0) {
         const y0 = yOf(b.y0 + 1)
         const body = { x: x + 1, y: y0, columns: laneW - 1, rows: bodyRows }
-        // In the actual view the plan keeps its colors, a little lighter, and red stays for what happened.
-        const ramp = isCur && !overlay ? RAMP.red : row.kind === "lever" ? [-1, 0x343a8c, 0x5560cc, 0x8a94f5, 0xb4bbff] : row.cal ? (ramps.get(row.cal) ?? CAL_RAMPS[3]) : RAMP.dim
+        // In the actual view the plan keeps its colors, a little lighter; what happened is a solid bar over them.
+        const ramp = isCur && !overlay ? RAMP.red : row.kind === "lever" ? RAMP.lever : row.cal ? (ramps.get(row.cal) ?? RAMP.block) : RAMP.block
         const dens = (isCur ? 0.95 : isPast ? 0.8 : 0.9) * (overlay ? 0.75 : 1)
         // Blank the body first so the hour rules don't show through.
         for (let yy = 0; yy < bodyRows; yy++) if (visible(y0 + yy)) text(frame, x, y0 + yy, " ".repeat(laneW), 0)
@@ -1089,7 +1105,7 @@ export function createUsman(deps: Deps) {
       let cx = x
       cx = text(frame, cx, y, row.start + " ", { fg: isPast && !isSel ? TXT.secondary : isCur || isSel ? TXT.primary : TXT.secondary, bg, bold: isSel })
       // No card number here: the footer shows the selected block's card.
-      const tst = isPast ? { ...rowStyle(row, false, bg), fg: row.kind === "lever" ? LEVER : TXT.secondary, bold: false } : rowStyle(row, false, bg, isCur && !overlay)
+      const tst = isPast ? { ...rowStyle(row, false, bg), fg: row.kind === "lever" ? LEVER : row.kind === "habit" ? LAV : TXT.secondary, bold: false } : rowStyle(row, false, bg, isCur && !overlay)
       const m = markOf(row, verdicts[b.i])
       // In a tight lane the sign's own space goes to the title.
       if (m) cx = text(frame, cx, y, m.sign + (row.title.length + 2 <= x + laneW - cx || laneW > 20 ? " " : ""), { fg: m.fg, bg, bold: true })
@@ -1347,7 +1363,7 @@ export function createUsman(deps: Deps) {
     const today = now.ymd
     const start = addDays(today, -weekday(today) - 7 * (weeks - 1))
     const by: Record<string, number> = {}
-    for (const d of streaks().levers.days) by[d.date] = d.score
+    for (const d of leverDays()) by[d.date] = d.score
     const labels = ["Mon", "", "Wed", "", "Fri", "", "Sun"]
     for (let d = 0; d < 7; d++) {
       text(frame, r.x, r.y + 1 + d, labels[d], S.faint)
@@ -1361,14 +1377,19 @@ export function createUsman(deps: Deps) {
       }
     }
     // Beside the grid: the latest logged day.
-    const logged = streaks().levers.days.filter((d) => d.date <= today).sort((a, b) => (a.date < b.date ? 1 : -1))[0]
+    const logged = leverDays().filter((d) => d.date <= today).sort((a, b) => (a.date < b.date ? 1 : -1))[0]
     const sx = r.x + 4 + weeks * 2 + 2
     const sw = r.x + r.columns - sx
     if (sw > 10) {
       if (logged) {
         text(frame, sx, r.y + 1, `${dayName(logged.date)} ${logged.date.slice(5)}`, S.secondary)
-        text(frame, sx, r.y + 2, `${Math.round(logged.score * 100)}%`, S.leverText)
-        logged.items.slice(0, 4).forEach((it, k) => {
+        const left = leversLeft(logged.date)
+        const px = text(frame, sx, r.y + 2, `${Math.round(logged.score * 100)}%`, S.score)
+        if (left) text(frame, px + 2, r.y + 2, `${left} left`, S.secondary)
+        // Five fit; with more, the last line says how many aren't shown.
+        const fit = logged.items.length > 5 ? 4 : 5
+        if (logged.items.length > fit) text(frame, sx + 2, r.y + 3 + fit, `+${logged.items.length - fit} more`, S.faint)
+        logged.items.slice(0, fit).forEach((it, k) => {
           const mark = it.result === "Done" ? "■" : it.result === "Partly" ? "◧" : "□"
           text(frame, sx, r.y + 3 + k, mark, { fg: it.result === "Done" ? LAV : it.result === "Partly" ? "#7681ea" : TXT.faint })
           text(frame, sx + 2, r.y + 3 + k, truncate(it.name, sw - 2), S.faint)
@@ -1425,7 +1446,7 @@ export function createUsman(deps: Deps) {
       const top = r.y + r.rows - lines.length
       text(frame, r.x, top - 1, "REMINDER", S.lane)
       lines.forEach((l, i) => {
-        if (i === 0) text(frame, r.x, top, "◆ ", { fg: LEVER })
+        if (i === 0) text(frame, r.x, top, "◆ ", { fg: LAV })
         text(frame, r.x + 2, top + i, l, S.secondary)
       })
       r = { x: r.x, y: r.y, columns: r.columns, rows: r.rows - lines.length - 2 }
@@ -1521,7 +1542,7 @@ export function createUsman(deps: Deps) {
     let sx = r.x + 1
     if (reminder) {
       const remW = status ? Math.min(reminder.length + 2, Math.floor(w / 2)) : w
-      const x = text(frame, sx, r.y, "◆ ", { fg: LEVER })
+      const x = text(frame, sx, r.y, "◆ ", { fg: LAV })
       text(frame, x, r.y, truncate(reminder, remW - 2), S.faint)
       sx += remW + 3
     }

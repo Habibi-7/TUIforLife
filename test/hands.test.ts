@@ -88,6 +88,20 @@ test("a time is changed part by part: arrows step, digits overwrite, the rest st
   assert.equal(readActual(d, DAY).entries.length, 1)
 })
 
+test("a lever is red wherever it came from; a habit is bright blue", () => {
+  const { app } = open()
+  const color = () => {
+    const at = must(app.find("Call home"), "the block")
+    return app.cell(at.x, at.y).fg
+  }
+  app.press("n")
+  app.type("Call home")
+  app.press("enter")
+  assert.equal(color(), "#ff8a95")
+  app.press("3")
+  assert.equal(color(), "#9aa5ff")
+})
+
 test("one key each: move, resize, lane, delete, and undo in order", () => {
   const { app, row } = open()
   const t = "Calculus exam prep"

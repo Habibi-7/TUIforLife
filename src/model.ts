@@ -351,11 +351,6 @@ export function habitStats(h: Habit, today: string, sparkDays: number): HabitSta
   return { name: h.name, card: h.card, current, best, spark }
 }
 
-export function leverScore(s: Streaks, ymd: string): number | null {
-  const d = s.levers.days.find((x) => x.date === ymd)
-  return d ? d.score : null
-}
-
 /**
  * How far through the day `now` is, 0..1, midnight to midnight.
  * Days before today are 1, days after are 0.

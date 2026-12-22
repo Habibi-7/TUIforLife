@@ -85,18 +85,18 @@ test("dashboard: d on a lever raises today's score at once; x skips a block and 
   cpSync(join(import.meta.dirname, "..", "examples", "data"), dir, { recursive: true })
   const usman = createUsman({ dataDir: dir, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
-  // 13:30: the weekly report (11:00) and Usman project (12:45) are over, neither marked: 0%.
-  must(app.find("levers 0%"), "levers 0% before")
+  // Six levers today, two of them over by 13:30. All six count, so nothing is 100% while some are ahead.
+  must(app.find("levers 0%, 6 left"), "all six before")
   app.press("up") // Calculus → Usman project
   app.press("d")
-  must(app.find("levers 50%"), "levers 50% after d")
+  must(app.find("levers 17%, 5 left"), "1 of 6 after d")
   app.press("up") // → Lunch
   app.press("up") // → Library Job: weekly report
   app.press("x")
   app.press("enter") // no reason
-  must(app.find("levers 100%"), "levers 100% after x on the report")
+  must(app.find("levers 20%, 4 left"), "1 of 5 after x on the report")
   const report = must(readPlan(dir, "2026-12-09")?.rows.find((r) => r.title === "Library Job: weekly report"), "the report block")
   assert.equal(report.skipped, true)
   app.press("x")
-  must(app.find("levers 50%"), "x again counts it again")
+  must(app.find("levers 17%, 5 left"), "x again counts it again")
 })

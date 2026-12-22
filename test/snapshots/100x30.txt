@@ -1,4 +1,4 @@
- Wed Dec 9, 2026  today   GRIND   13:30:00                    levers 0%   day ⠕⢅⢕⢕⢝⢵⢽⢽█⢕⢝⢕⢝⢕⢝⢕  56%
+ Wed Dec 9, 2026  today   GRIND   13:30:00            levers 0%, 6 left   day ⠕⢅⢕⢕⢝⢵⢽⢽█⢕⢝⢕⢝⢕⢝⢕  56%
  Now  Calculus exam prep  13:20-14:20  50m left      Next  Statistics & Data Analysis 14:30
 
        FIXED                        LEVERS                       HABITS              LIFE
@@ -16,12 +16,12 @@
 
  COMPOUNDING  so far                         g   │ LEVERS last 8 weeks
   1.01   ⢀⡔⠁                                     │ Mon · · · · · · · ·   Wed 12-09
-        ⣠⢪⡄                                      │     · · · · · · · ■   0%
+        ⣠⢪⡄                                      │     · · · · · · · ■   0%  6 left
   1.00 ⣽⢟⢝⡱⣀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ ⡀⢀ │ Wed · · · · · · · ■   □ Library Job: weekly rep…
        ⢕⠝⢕ ⠈⢦⡄                                   │     · · · · · · ·     □ Usman project
-       ⠅⠅⠅⠝⢕⠝                                    │ Fri · · · · · · ·
-  0.98 ⠁⠁⠅⠁⠅⠁                                    │     · · · · · · ·
-       Dec 8                              Dec 21 │ Sun · · · · · · ·
+       ⠅⠅⠅⠝⢕⠝                                    │ Fri · · · · · · ·     □ Calculus exam prep
+  0.98 ⠁⠁⠅⠁⠅⠁                                    │     · · · · · · ·     □ Math
+       Dec 8                              Dec 21 │ Sun · · · · · · ·       +2 more
  p 0.9943  -0.57% since Dec 8                    │
  Down 0.6% this week. Levers slipped.            │
 

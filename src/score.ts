@@ -19,6 +19,24 @@ export function leverDay(d: DayMarks, now: Wall, verdicts: Verdict[] = judge(d, 
   return items.length ? { date: d.date, score: scoreItems(items), items } : null
 }
 
+/** Today's levers as they stand: every one that isn't skipped, those still ahead too. */
+interface LeversNow {
+  day: LeverDay
+  /** Not done yet, and nobody said they won't be. */
+  left: number
+}
+function leversNow(d: DayMarks, verdicts: Verdict[]): LeversNow | null {
+  const items: { name: string; result: Result }[] = []
+  let left = 0
+  d.rows.forEach((r, i) => {
+    const v = verdicts[i].state
+    if (r.kind !== "lever" || v === "skipped") return
+    items.push({ name: r.title, result: v === "done" ? "Done" : "No" })
+    if (v === "ahead" || v === "ask") left++
+  })
+  return items.length ? { day: { date: d.date, score: scoreItems(items), items }, left } : null
+}
+
 /** Whether a block is this habit: the same card, or a habit block with the same name. */
 const isHabit = (h: Habit, r: Row) => (h.card !== undefined && r.card === h.card) || (r.kind === "habit" && nameOf(r.title) === nameOf(h.name))
 
@@ -99,6 +117,8 @@ export interface History {
   /** Each scored day with its verdicts, oldest first. */
   days: { marks: DayMarks; verdicts: Verdict[] }[]
   trust: Trust
+  /** Null when today has no levers, or was closed by hand in an older version. */
+  today: LeversNow | null
 }
 /** Everything the dashboard and the CLI show about what got done. */
 export function history(dir: string, streaks: Streaks, now: Wall, events: CalEvent[]): History {
@@ -109,7 +129,8 @@ export function history(dir: string, streaks: Streaks, now: Wall, events: CalEve
   }
   const trust: Trust = new Map()
   const verdicts = judgeAll(days, now, trust)
-  return { streaks: fill(streaks, days, verdicts, now), days: days.map((marks, i) => ({ marks, verdicts: verdicts[i] })), trust }
+  const at = streaks.levers.days.some((d) => d.date === now.ymd) ? -1 : days.findIndex((d) => d.date === now.ymd)
+  return { streaks: fill(streaks, days, verdicts, now), days: days.map((marks, i) => ({ marks, verdicts: verdicts[i] })), trust, today: at >= 0 ? leversNow(days[at], verdicts[at]) : null }
 }
 /** One day's verdicts: from the history when it's in there, else judged with what the history taught. */
 export function verdictsOf(h: History, dir: string, ymd: string, now: Wall, events: CalEvent[]): Verdict[] {
