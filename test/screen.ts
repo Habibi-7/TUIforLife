@@ -26,11 +26,14 @@ export function renderScreen(columns: number, rows: number, keys: string[] = [],
     clock: makeClock(now),
     config: TEST_CONFIG,
     fetchEvents: quiet.fetchEvents,
-    fetchCards: quiet.fetchCards,
     open: async () => {},
   })
   const app = createTestApp({ columns, rows, view: usman.view, keys: usman.keys })
-  for (const k of keys) app.press(k)
+  // "wait" lets what's moving come to rest.
+  for (const k of keys) {
+    if (k === "wait") for (let i = 0; i < 150; i++) app.advance(16)
+    else app.press(k)
+  }
   const out = app.screen().map((l) => l.replace(/\s+$/, "")).join("\n") + "\n"
   rmSync(dataDir, { recursive: true, force: true })
   return out

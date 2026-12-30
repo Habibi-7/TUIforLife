@@ -41,4 +41,4 @@ export function must<T>(value: T | null | undefined, what: string): T {
   return value
 }
 /** The dashboard's fetchers, answering nothing. */
-export const quiet = { fetchEvents: async () => fetched(), fetchCards: async () => [] }
+export const quiet = { fetchEvents: async () => fetched() }

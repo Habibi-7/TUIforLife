@@ -1,7 +1,7 @@
 // The data files, read and written in one place: plan files, streaks.json, and their rules.
 // The dashboard and the CLI both go through here, so a plan an agent writes is a plan the
 // dashboard can draw. Every write is validated first and lands atomically (temp file, rename).
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { assignIds, by, type Change, diffEntries, diffPlan, diffRules, diffStreaks, keepFirstPlan, record } from "./log.ts"
 import { addDays, type AllOf, type Cal, type CalEvent, eventRows, type Habit, type Kind, type LeverDay, byStart, nameOf, type Plan, type Result, type Row, rowOf, scoreOf, type Streaks, toMin, zoned } from "./model.ts"
@@ -112,6 +112,12 @@ function isOwnFolder(path: string): boolean {
   }
 }
 
+/** When one file was last saved, and how big it is, to notice a change. "" when it isn't there. */
+export function fileStamp(path: string): string {
+  if (!existsSync(path)) return ""
+  const s = statSync(path)
+  return `${s.mtimeMs}:${s.size}`
+}
 /** When any data file was last saved: every save renames into the folder, which changes its time. */
 export function dirStamp(dir: string): number {
   return existsSync(dir) ? statSync(dir).mtimeMs : 0
@@ -637,4 +643,55 @@ export function loadPlan(dir: string, ymd: string, events: CalEvent[]): { plan: 
   const before = calendar.length ? known(dir, ymd) : new Map<string, Known>()
   const rows = calendar.map((r) => likeBefore(r, before.get(nameOf(r.title))))
   return { plan: { date: ymd, rows, source: rows.length ? "calendar" : "none" }, error }
+}
+/** How many days ahead everyBlock looks at the calendar for days without a plan yet. */
+const AHEAD = 14
+/** Every block there is, for the finder: `from`'s first, then the days after it, then the days before, latest first. */
+export function everyBlock(dir: string, from: string, today: string, events: CalEvent[]): { day: string; row: Row }[] {
+  const all = planDates(dir)
+  for (let n = 0; n <= AHEAD; n++) if (!all.includes(addDays(today, n))) all.push(addDays(today, n))
+  if (!all.includes(from)) all.push(from)
+  all.sort()
+  const out: { day: string; row: Row }[] = []
+  for (const day of all.filter((d) => d >= from).concat(all.filter((d) => d < from).reverse()))
+    for (const row of loadPlan(dir, day, events).plan.rows) out.push({ day, row })
+  return out
+}
+
+// ---------- one change across several files, and taking it back ----------
+const CHANGEABLE = /^(plan-\d{4}-\d{2}-\d{2}|actual-\d{4}-\d{2}-\d{2}|traces-\d{4}-\d{2}-\d{2}|streaks|rules|tasks|import-fizzy)\.json$/
+/** The text of every data file a change can touch, by name. */
+export function filesNow(dir: string): Map<string, string> {
+  const out = new Map<string, string>()
+  if (!existsSync(dir)) return out
+  for (const f of readdirSync(dir)) if (CHANGEABLE.test(f)) out.set(f, readFileSync(join(dir, f), "utf8"))
+  return out
+}
+/** One file a change touched: its text before and after; null is no file. */
+export interface FileChange {
+  name: string
+  before: string | null
+  after: string | null
+}
+export function filesChanged(before: Map<string, string>, after: Map<string, string>): FileChange[] {
+  const out: FileChange[] = []
+  for (const name of new Set([...before.keys(), ...after.keys()])) {
+    const a = before.get(name) ?? null
+    const b = after.get(name) ?? null
+    if (a !== b) out.push({ name, before: a, after: b })
+  }
+  return out
+}
+/** Puts files back as they were, if nothing else touched them since; false when something did. */
+export function putBack(dir: string, changes: FileChange[]): boolean {
+  const now = filesNow(dir)
+  if (changes.some((c) => (now.get(c.name) ?? null) !== c.after)) return false
+  for (const c of changes) {
+    if (c.before === null) rmSync(join(dir, c.name))
+    else writeSecure(join(dir, c.name), c.before)
+    const ymd = /\d{4}-\d{2}-\d{2}/.exec(c.name)?.[0] ?? today()
+    // Logged like any change, so the history stays whole.
+    if (c.name.startsWith("plan-")) record(dir, "plan", ymd, by("you", "undo"), diffPlan(checkPlan(c.after === null ? newPlan(ymd) : JSON.parse(c.after), ymd), checkPlan(c.before === null ? newPlan(ymd) : JSON.parse(c.before), ymd)))
+  }
+  return true
 }

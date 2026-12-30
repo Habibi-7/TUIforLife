@@ -40,6 +40,8 @@ Press `?` in usman to see them all.
 | --- | --- |
 | `↑` `↓` | Pick a block |
 | `←` `→` | Go to another day; `t` goes back to today |
+| `/` | Find a block on any day |
+| `Space` | Everything you can do to a block |
 | `n` | New block |
 | `e` or `Enter` | Change a block |
 | `D` | Remove a block |
@@ -50,12 +52,47 @@ Press `?` in usman to see them all.
 | `w` | Write why |
 | `u` | Undo |
 | `,` `.` | Move a block 15 minutes earlier or later |
+| `<` `>` | Running early or late: move it and everything after it. Fixed blocks stay |
 | `-` `=` | Make it 15 minutes shorter or longer |
 | `1` `2` `3` `4` | Put it in Fixed, Levers, Habits or Life |
 | `a` | Show what really happened on top of the plan |
-| `v` | Show the day as a list |
+| `v` | Your tasks: a board with Inbox, Next, Doing, Done and Later |
+| `V` | Show the day as a list |
+| `z` `Z` | Zoom the hours in or out; `0` goes back to automatic |
+| `g` | Another scale for the curve |
+| `G` | The curve, big |
 | `m` | Set the day's signal (its main problem), reminder and mode |
 | `q` | Quit |
+
+**With the mouse:** drag a block to another time or lane, or drag its last row to change when it ends. Drag over an empty spot to make a new block there. Right-click a block for its menu. `Esc` cancels a drag, and `Space` during one takes the rest of the day along.
+
+- **Habits:** click a day's square if you did it, and again to take it back. Click a habit's name to plan it or find it.
+- **Levers and the curve:** point at a day to see it, click to go there.
+- **The curve:** the wheel zooms, a drag moves along it. The dotted blue line is where your last two weeks lead, once you have three finished days.
+- **The hours:** the wheel over the times zooms them.
+- **Sizes:** drag the line beside the panel, or the one under the curve. usman remembers them; double-click a line to reset it.
+- **Hints:** the ones at the bottom are buttons.
+
+**Tasks (`v`):**
+
+| Key | What it does |
+| --- | --- |
+| Arrows | Pick a card; `Enter` or a second click opens it |
+| `H` `J` `K` `L` | Move the card (or `Shift` with an arrow, or drag it) |
+| `n` | New card. `Call the bank #Life ! fri` sets its project, star and due date |
+| `Space` | Done, or not done after all |
+| `*` | Star it: starred cards stay on top |
+| `p` | Put it on the day's plan |
+| `/` `f` | Find cards by any word in them; one project at a time |
+| `D` | Delete it (`u` brings it back) |
+
+An open card has its notes, steps and comments. Just type to comment; `Tab` goes to the other parts. To bring your cards from Fizzy once: `usman task import fizzy --board ID`. It only reads Fizzy.
+
+**Week (`W`):** seven days side by side. Drag a block to another day or time, or drag over an empty spot to make one. `Shift` with `←` `→` moves the picked block a day, `[` `]` go to another week, `t` comes back to this one, `Enter` opens the day.
+
+**Layers (`Tab`):** a block's kept time, the block and its task's steps, floating over each other. Beside them are cards for what was recorded then: music, a run, heart rate, sleep, photos. Press a card's number to pull it out, and again to put it back. `x` ticks a step, `↑` `↓` go to the next block, and a drag turns the planes. The thin strip beside the day's hours shows the same records; click it to look into one.
+
+**Ask (`i`, or `Ctrl+K` anywhere):** circle something with the mouse, or click it, and type what should happen: "push these to tomorrow", "break this into steps". It happens, and one `u` undoes all of it. It uses your own `claude` command (Claude Code), so your request, the plan for that day and the next week, what you pointed at and your open tasks are sent to Claude each time you ask. It can only change plans, habits and tasks. Turn it off with `usman connect ai off`.
 
 **Changing a time:** `←` `→` pick the hour or the minutes, and `↑` `↓` change them. Or just type the new number. `n` means now.
 
@@ -111,9 +148,10 @@ If you move or rename an event in usman, that change stays in usman.
 
 ## Other things you can connect (optional)
 
+- **Music, Apple Health, runs and photos** fill the layers. `usman connect` lists them and how to turn each on; [docs/connectors.md](docs/connectors.md) has the steps. To add a photo, drop it on the terminal.
 - **[ActivityWatch](https://activitywatch.net)** records which apps you use. If it's running, usman can mark some blocks done by itself.
 - **Hide private windows** from usman: `usman config set private.patterns '["Diary"]'`
-- **HEY calendars and Fizzy cards:** see `usman help calendar add` and `usman help config set`.
+- **HEY calendars:** see `usman help calendar add`.
 
 To check that everything works, run `usman doctor`.
 

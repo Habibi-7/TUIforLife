@@ -136,7 +136,7 @@ test("schema lists every command", () => {
 
 test("the dashboard picks up a change made through the CLI", () => {
   const d = dir()
-  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   assert.ok(!app.find("Run solo"))
   cli(d, ["plan", "add", "today", "--start", "16:00", "--end", "16:40", "--title", "Run solo", "--kind", "habit"])
@@ -150,9 +150,9 @@ test("the dashboard picks up a change made through the CLI", () => {
 test("a reminder set through the CLI shows after r, even while refreshing or after a failed fetch", async () => {
   const d = dir()
   const fail = async () => {
-    throw new Error("Fizzy: command not found")
+    throw new Error("HEY: command not found")
   }
-  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: fail, open: async () => {} })
+  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: fail, open: async () => {} })
   // Under 120 columns the reminder shares the footer line with notices.
   const app = createTestApp({ columns: 100, rows: 30, view: usman.view, keys: usman.keys })
   assert.equal(cli(d, ["plan", "set", "today", "--reminder", "Do laundry"]).code, 0)
@@ -171,13 +171,13 @@ test("a reminder set through the CLI shows after r, even while refreshing or aft
   await new Promise((r) => setTimeout(r, 20))
   app.resize(100, 30)
   assert.ok(app.find("◆ Do laundry, shave"), "a failed fetch doesn't hide it")
-  assert.ok(app.find("Fizzy: command not found"))
+  assert.ok(app.find("HEY: command not found"))
 })
 
 test("a broken plan file is ignored with a footer notice, not a crash", () => {
   const d = dir()
   writeFileSync(planPath(d, "2026-12-09"), "{oops")
-  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   assert.ok(app.find("Plan file ignored: plan-2026-12-09.json: is not valid JSON"))
 })
@@ -276,7 +276,7 @@ test("did records what happened; newer entries carve older ones; actual compares
 test("a lays what happened over the plan; a CLI write shows up live", () => {
   const d = dir()
   const clock = makeClock("2026-12-09T13:30")
-  const usman = createUsman({ dataDir: d, clock, config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: d, clock, config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   app.press("a")
   assert.ok(app.find("a plan"), "footer offers the way back")
@@ -413,7 +413,7 @@ test("check: a plan without signal loads; a non-string signal is a data error", 
 
 test("dashboard: the signal line sits under Now/Next and pushes the lanes down one row; none, no line", () => {
   const render = (d: string, columns = 140, rows = 45, keys: string[] = []) => {
-    const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+    const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
     const app = createTestApp({ columns, rows, view: usman.view, keys: usman.keys })
     for (const k of keys) app.press(k)
     return app
@@ -427,7 +427,7 @@ test("dashboard: the signal line sits under Now/Next and pushes the lanes down o
     [120, 40],
     [100, 30],
   ]) {
-    for (const keys of [[], ["v"], ["g"]]) {
+    for (const keys of [[], ["V"], ["g"]]) {
       const app = render(d, c, r, keys)
       const screen = app.screen()
       const where = `${c}x${r} ${keys.join("") || "lanes"}`
@@ -490,7 +490,7 @@ test("in the actual view, written stretches are red and ActivityWatch guesses bl
   cli(d, ["did", "11:00-11:30", "Library Job"])
   const w = (t: string, mins: number, app: string, title: string) => ({ timestamp: `2026-12-09T${t}:00Z`, duration: mins * 60, data: { app, title } })
   const aw = { win: [w("19:20", 40, "Rex", "zsh ~/x/thesis - a-b")], afk: [], web: [] } // 14:20-15:00
-  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T15:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], fetchAw: async () => aw, open: async () => {} })
+  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T15:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchAw: async () => aw, open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   usman.start(() => app.resize(140, 45), () => {})
   return new Promise<void>((done) =>
@@ -509,9 +509,9 @@ test("list view: past blocks are ✓ when they happened, ? when nobody said, ✗
   const d = dir()
   // 08:00 Tennis and 10:00 Biology Lecture happened; 11:00 Library Job was spent on something else.
   assert.equal(cli(d, ["did", "today", "08:00-10:00", "Tennis with Alex", "10:00-10:50", "Biology Lecture (also dashboard)", "11:00-12:00", "Usman dashboard"]).code, 0)
-  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
-  app.press("v")
+  app.press("V")
   const mark = (range: string) => {
     const at = must(app.find(range), range)
     return { mark: app.cell(at.x + 12, at.y), title: app.cell(at.x + 15, at.y) }
@@ -540,7 +540,7 @@ test("signal status: open, s marks it done (green), a past day never marked read
   cli(d, ["plan", "set", "today", "--signal", "Weekly report unwritten"])
   assert.equal(cli(d, ["now"]).json.signalStatus, "open")
   const render = (clock = "2026-12-09T13:30") => {
-    const usman = createUsman({ dataDir: d, clock: makeClock(clock), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+    const usman = createUsman({ dataDir: d, clock: makeClock(clock), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
     return createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   }
   const app = render()
@@ -570,9 +570,9 @@ test("signal status: open, s marks it done (green), a past day never marked read
 
 test("d marks the focused block done (green ✓, saved like usman did); d again takes it back", () => {
   const d = dir()
-  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
-  app.press("v")
+  app.press("V")
   // From the current block (Calculus), up once to Usman project, which nobody said anything about: ?.
   app.press("up")
   const at = () => app.find("12:45-13:20")!
@@ -589,7 +589,7 @@ test("d marks the focused block done (green ✓, saved like usman did); d again 
   app.press("d")
   assert.ok(app.screen().some((l) => l.includes("13:20-14:20 ✓  Calculus")), "the list row, not the Now line above it")
   // The lanes show the same check.
-  app.press("v")
+  app.press("V")
   assert.ok(app.screen().some((l) => l.includes("12:45 ✓ Usman")))
   // d again on a block you marked takes it back.
   app.press("up")
@@ -684,7 +684,7 @@ test("log: the first saved plan is kept; HEY syncs log as sync and keep ids; das
   assert.deepEqual([(renamed.before as Row).title, (renamed.after as Row).title], [row.title, "Tennis (doubles)"])
 
   // The dashboard's d and s keys log as you.
-  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   app.press("up")
   app.press("d")

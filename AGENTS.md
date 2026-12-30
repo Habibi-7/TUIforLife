@@ -31,8 +31,9 @@ npm run privacy  # no one's data in a tracked file
 ## Rules no check covers yet
 
 - Tests use the made-up person in `examples/data` and `test/setup.ts` (`TEST_CONFIG`), never real data. `NOW=` fakes the clock, `USMAN_DATA=` points at a data folder.
-- The CLI only reads calendars and card boards; never add a write to them.
-- Calendar links (`--ics`) are secrets: never print, log or put one in a test.
+- The CLI only reads calendars, card boards and the other connectors' sources; never add a write to them.
+- What a model answers is untrusted: it runs only through `allowAll` in `src/ask-allow.ts`. Never add a command there that reads files, changes the setup or can't be undone with `u`.
+- Calendar links (`--ics`) and the Last.fm key are secrets: never print, log or put one in a test.
 - Window titles matching `config.private.patterns` show only as the private label; don't add a path that recovers them.
 
 ## Where things are
@@ -40,7 +41,7 @@ npm run privacy  # no one's data in a tracked file
 Data is plain JSON in one folder (`usman doctor` prints it); `usman schema` describes every file. Try a change on the sample day, with a copy so nothing is saved over it:
 
 ```sh
-export USMAN_DATA=$(mktemp -d) && cp examples/data/* "$USMAN_DATA" && NOW=2026-12-09T13:30 node app.ts
+export USMAN_DATA=$(mktemp -d) && cp -R examples/data/* "$USMAN_DATA" && NOW=2026-12-09T13:30 node app.ts
 ```
 
 - `app.ts`: entry point. With arguments it runs the CLI; without, the dashboard, redrawn every second.
@@ -56,14 +57,25 @@ export USMAN_DATA=$(mktemp -d) && cp examples/data/* "$USMAN_DATA" && NOW=2026-1
 - `src/ics.ts`: a small iCalendar reader (repeating events, time zones, moved and cancelled occurrences).
 - `src/model.ts`: time zone conversion, calendar events to blocks, streak math.
 - `src/lanes.ts`: the layered calendar's geometry: lanes, scale, block rows.
+- `src/tasks.ts`, `src/tasks-edit.ts`: the tasks file; the pure steps that change it, shared by the board and the CLI.
+- `src/board.ts`, `src/board-card.ts`, `src/board-text.ts`: the task board, one card open, and the text fields and lines both use.
+- `src/cli-tasks.ts`, `src/tasks-import.ts`: `usman task …`, and the read-only copy from Fizzy.
+- `src/part.ts`: what a page of the dashboard is given and has to offer (the board, the week, the layers).
+- `src/week.ts`, `src/week-lay.ts`, `src/week-move.ts`: the week: drawing and keys, where blocks go, and changing any day's blocks.
+- `src/stack.ts`, `src/stack-scene.ts`, `src/stack-cards.ts`, `src/stack-dots.ts`: a block's layers: keys and motion, the 3D planes, the cards, the dot drawing under both.
+- `src/traces.ts`, `src/strip.ts`: what was recorded on a day (`traces-*.json`), and the thin strip of it beside the hours.
+- `src/cli-connect.ts`, `src/connect-*.ts`: the connectors that write traces: Apple Health, workout files, music, photos.
+- `src/ask.ts`, `src/ask-loop.ts`, `src/ask-bar.ts`, `src/ask-prompt.ts`: asking by pointing: the keys, the circle, the bar, and what the model is told.
+- `src/ask-allow.ts`, `src/think.ts`: the only commands an answer may run, and the call to `claude`, which gets no tools.
+- `src/theme.ts`, `src/args.ts`: colors and shared drawing helpers; the CLI's argument parsing.
 - `src/compound.ts`: the compounding math and the curve's note.
 - `src/pixels.ts`: dot-matrix drawing and picture dithering.
-- `src/sources.ts`: the read-only fetches (iCal links, HEY, Fizzy), `open`, and `cache.json`.
+- `src/sources.ts`: the read-only fetches (iCal links, HEY), `open`, and `cache.json` (which also keeps the sizes dragged by hand).
 - `assets/hands.ppm`: the art, made from `assets/src/hands-of-god-and-adam.png` by `npm run art`.
 - `examples/data/`: a made-up person's sample day and streaks, used by the tests.
 - `test/screen.ts`: the headless renderer behind the snapshot test, `scripts/snap.ts` and `scripts/see.ts`.
 - `scripts/make-art.ts`: the art.
-- `test/`: dashboard tests (`usman.test.ts`), CLI and store tests (`cli.test.ts`), using it by hand and the verdicts (`hands.test.ts`), setup and connections (`config.test.ts`), the iCal reader (`ics.test.ts`), the screen against its snapshots (`screen.test.ts`), random days for `carve` and `syncPlan` (`props.test.ts`), the docs against the code (`docs.test.ts`); `setup.ts` is the made-up person's config.
+- `test/`: dashboard tests (`usman.test.ts`), CLI and store tests (`cli.test.ts`), using it by hand and the verdicts (`hands.test.ts`), the mouse, the block menu and the finder (`behaviors.test.ts`), setup and connections (`config.test.ts`), the iCal reader (`ics.test.ts`), the board and tasks (`board.test.ts`, `tasks.test.ts`), the week, the layers, the connectors and asking (`week.test.ts`, `stack.test.ts`, `connect.test.ts`, `ask.test.ts`), the screen against its snapshots (`screen.test.ts`), random days for `carve` and `syncPlan` (`props.test.ts`), the docs against the code (`docs.test.ts`); `setup.ts` is the made-up person's config.
 - `scripts/check.ts`, `scripts/native-smoke.ts`: the type and native-build gates (`npm run check`, `npm run smoke`). The smoke run walks through the dashboard's keys and forms too (`scripts/walk.ts`).
 - `scripts/privacy-check.ts`: run in CI with gitleaks; keeps personal data out of the repo.
 

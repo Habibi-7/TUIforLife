@@ -17,7 +17,7 @@ const DAY = "2026-12-09"
 function open(clock = `${DAY}T13:30`) {
   const d = mkdtempSync(join(tmpdir(), "usman-hands-"))
   cpSync(join(import.meta.dirname, "..", "examples", "data"), d, { recursive: true })
-  const usman = createUsman({ dataDir: d, clock: makeClock(clock), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: d, clock: makeClock(clock), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   return { d, usman, app, row: (title: string) => readPlan(d, DAY)!.rows.find((r) => r.title === title) }
 }

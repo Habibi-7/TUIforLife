@@ -9,88 +9,17 @@ import { type CalendarSetup, type Config, configOf, configPath, configSources, f
 import { compound, curveNote, gameStart } from "./compound.ts"
 import { addDays, blockKey, type Cal, cardUrl, dayProgress, habitStats, hm, longDate, nameOf, nowPosition, type Kind, signalStatus, type Row, rowOf, type Streaks, toMin, type Wall } from "./model.ts"
 import { type AwDay, cleanTitle, labelOf } from "./aw.ts"
-import { by, type Change, describe, readLog } from "./log.ts"
+import { type Args, changeOf, type Command, day, flag, has, type Io, parse, UsageError } from "./args.ts"
+import { CONNECT_COMMANDS } from "./cli-connect.ts"
+import { TASK_COMMANDS } from "./cli-tasks.ts"
+import { COLUMNS } from "./tasks.ts"
+import { describe, readLog } from "./log.ts"
 import { blockOf, type Verdict } from "./happened.ts"
 import { type History, history, saveSeen, verdictsOf } from "./score.ts"
 import { type Fetched, loadCache, mergeEvents, saveCache, sourceOf } from "./sources.ts"
 import { type Actual, carve, checkActual, checkPlan, checkRow, checkRule, DataError, entryOf, findRow, isDate, known, loadPlan, KINDS, MODES, newPlan, planDates, planOf, type PlanFile, privateDir, readActual, readPlan, readRules, readSeen, readStreaks, RESULTS, SOURCES, syncPlanFile, writeActual, writePlan, writeRules, writeStreaks } from "./store.ts"
-
-export interface Io {
-  dataDir: string
-  clock: () => Wall
-  out: (s: string) => void
-  err: (s: string) => void
-  /** Standard input as text, for `usman put`. */
-  stdin: () => string
-  /** The person's setup. Read from config.json when left out. */
-  config?: Config
-  /** Fetches every configured calendar (read-only), for `usman sync` and `usman doctor`. Left out in tests that don't need it. */
-  fetchEvents?: (c: Config, ymd: string) => Fetched
-  /** Whether a command can be run, for `usman doctor`. */
-  hasCommand?: (cmd: string) => boolean
-  /** Reads ActivityWatch (read-only) for a day's guesses. Left out in tests that don't need it. */
-  fetchAw?: (ymd: string) => AwDay
-  /** A person is typing this, not an agent: changes are theirs unless --by says otherwise. */
-  person?: boolean
-  /** Older data folders that usman no longer reads, from findDataDir. */
-  stray?: string[]
-}
-
-class UsageError extends Error {}
-
-/** argv split into positionals and --flags. A flag may repeat (`--item a --item b`). */
-interface Args {
-  pos: string[]
-  flags: Record<string, string[]>
-}
-
-const BOOL_FLAGS = ["json", "force", "help", "first", "all", "offline", "skip", "missed"]
-
-function parse(argv: string[]): Args {
-  const a: Args = { pos: [], flags: {} }
-  for (let i = 0; i < argv.length; i++) {
-    const t = argv[i]
-    if (t === "--") {
-      a.pos.push(...argv.slice(i + 1))
-      break
-    }
-    const m = /^--([a-z-]+)(?:=(.*))?$/.exec(t)
-    if (!m) {
-      a.pos.push(t)
-      continue
-    }
-    const name = m[1]
-    let value = m[2]
-    if (value === undefined) {
-      if (BOOL_FLAGS.includes(name)) value = "true"
-      else {
-        if (i + 1 >= argv.length) throw new UsageError(`--${name} needs a value`)
-        value = argv[++i]
-      }
-    }
-    ;(a.flags[name] ||= []).push(value)
-  }
-  return a
-}
-
-const flag = (a: Args, name: string) => (a.flags[name] ? a.flags[name][a.flags[name].length - 1] : undefined)
-const has = (a: Args, name: string) => flag(a, name) === "true"
-/** Who is making a change (--by you|agent; a person at a terminal is "you", anything else "agent") and why (--why). */
-function changeOf(a: Args, io: Io): Change {
-  const who = flag(a, "by") ?? flag(a, "source") ?? (io.person ? "you" : "agent")
-  if (who !== "you" && who !== "agent") throw new UsageError("--by takes you or agent")
-  return by(who, flag(a, "why"))
-}
-
-/** "today", "tomorrow", "yesterday", "+2", "-1" or YYYY-MM-DD. */
-function day(s: string | undefined, now: Wall): string {
-  if (!s || s === "today") return now.ymd
-  if (s === "tomorrow") return addDays(now.ymd, 1)
-  if (s === "yesterday") return addDays(now.ymd, -1)
-  if (/^[+-]\d+$/.test(s)) return addDays(now.ymd, Number(s))
-  if (isDate(s)) return s
-  throw new UsageError(`"${s}" is not a date (YYYY-MM-DD, today, tomorrow, yesterday, +N, -N)`)
-}
+import { LAYERS, readTraces } from "./traces.ts"
+import { moveBlock, putBlock } from "./week-move.ts"
 
 // ---------- shared views of the data ----------
 /** A block as `day` and `now` report it. */
@@ -257,7 +186,6 @@ function unnamed(io: Io, ymd: string, rules: ReturnType<typeof readRules>): { na
 }
 
 // ---------- commands ----------
-type Handler = (a: Args, io: Io) => { data: Record<string, unknown>; text: string }
 
 function editPlan(io: Io, a: Args, ymd: string, change: (p: PlanFile) => string) {
   // A new day's plan has every field, in PlanFile's order, so setting one later doesn't add a key.
@@ -328,9 +256,11 @@ function calendarList(c: Config) {
 }
 
 /** Settable with `config set`: scalar keys, and lists given as JSON arrays. */
-const CONFIG_KEYS = ["name", "timeZone", "start", "cardsUrl", "fizzy.board", "fizzy.columns", "fizzy.bin", "hey.bin", "private.label", "private.patterns"]
+const CONFIG_KEYS = ["name", "timeZone", "start", "cardsUrl", "fizzy.board", "fizzy.columns", "fizzy.bin", "hey.bin", "private.label", "private.patterns", "units", "ai.on", "ai.bin", "ai.model"]
 
-const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }> = {
+const COMMANDS: Record<string, Command> = {
+  ...TASK_COMMANDS,
+  ...CONNECT_COMMANDS,
   init: {
     usage: "usman init [--name NAME] [--tz ZONE] [--start DATE]",
     summary: "Set usman up: make the private data folder and config.json (time zone defaults to the system's; the compounding game starts today unless you logged earlier). Safe to run again; it only changes what you pass.",
@@ -371,7 +301,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
   },
   "config set": {
     usage: `usman config set KEY VALUE   (KEY: ${CONFIG_KEYS.join(", ")}; '' unsets; lists are JSON arrays)`,
-    summary: "Change one setting in config.json. Setting fizzy.board turns the card panel on; '' turns it off.",
+    summary: "Change one setting in config.json. fizzy.board is only the board usman task import fizzy copies from; '' forgets it.",
     run: (a, io) => {
       const [key, value] = a.pos
       if (!key || value === undefined) throw new UsageError(`usage: ${COMMANDS["config set"].usage}`)
@@ -392,6 +322,8 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       if (key === "start" && v && !isDate(v)) throw new UsageError("start takes a date, YYYY-MM-DD")
       if ((key === "fizzy.columns" || key === "fizzy.bin") && !c.fizzy) throw new UsageError("set fizzy.board first")
       if (key === "hey.bin" && !c.hey) throw new UsageError("add a HEY calendar first: usman calendar add NAME --hey ID")
+      if (key === "units" && v && v !== "km" && v !== "mi") throw new UsageError("units takes km or mi")
+      if (key === "ai.on" && !["", "on", "off", "true", "false"].includes(v)) throw new UsageError("ai.on takes on or off")
       const nextFizzy =
         key === "fizzy.board" ? (v ? { bin: fizzy.bin, board: v, columns: fizzy.columns } : undefined)
         : key === "fizzy.bin" ? { bin: v || undefined, board: fizzy.board, columns: fizzy.columns }
@@ -408,6 +340,10 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
         cardsUrl: key === "cardsUrl" ? v || undefined : c.cardsUrl,
         fizzy: nextFizzy,
         private: { label: key === "private.label" ? v || "Private" : c.private.label, patterns: key === "private.patterns" ? list() : c.private.patterns },
+        units: key === "units" ? (v === "mi" ? "mi" : "km") : c.units,
+        lastfm: c.lastfm,
+        playing: c.playing,
+        ai: { on: key === "ai.on" ? v !== "off" && v !== "false" : c.ai.on, bin: key === "ai.bin" ? v || undefined : c.ai.bin, model: key === "ai.model" ? v || undefined : c.ai.model },
       }
       const saved = writeConfig(io.dataDir, next)
       return { data: { config: publicConfig(saved) }, text: `Set ${key}. Restart the dashboard to see it.` }
@@ -508,8 +444,13 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           }
         }
         add("card links", true, c.cardsUrl ? `cards link to ${c.cardsUrl.replace(/^(https?:\/\/[^/]+).*$/, "$1/…")}` : "off (optional): usman config set cardsUrl URL-with-{n}")
-        if (c.fizzy) add("fizzy CLI", can(c.fizzy.bin ?? "fizzy"), can(c.fizzy.bin ?? "fizzy") ? `found; card panel shows board ${c.fizzy.board}` : `${c.fizzy.bin ?? "fizzy"} not found`)
+        if (c.fizzy) add("fizzy CLI", can(c.fizzy.bin ?? "fizzy"), can(c.fizzy.bin ?? "fizzy") ? `found; usman task import fizzy copies board ${c.fizzy.board}` : `${c.fizzy.bin ?? "fizzy"} not found`)
         add("private windows", true, c.private.patterns.length ? `${c.private.patterns.length} pattern(s) show as "${c.private.label}"` : "none set (optional): usman config set private.patterns '[\"regex\"]'")
+        if (c.lastfm) add("Last.fm", can("curl"), can("curl") ? "connected (usman sync-layers brings in a day's songs)" : "needs curl, which wasn't found")
+        if (c.playing) add("now playing", can("/usr/bin/osascript"), can("/usr/bin/osascript") ? "on, while the dashboard is open" : "only works on a Mac: usman connect playing off")
+        // Optional, so a missing program is a note and not a failure.
+        const claude = c.ai.bin ?? "claude"
+        add("AI", true, !c.ai.on ? "off (optional): usman connect ai on" : can(claude) ? `asks through ${claude}` : `${claude} not found (optional): install it, or usman config set ai.bin PATH`)
       }
       // Every data file has to load: the dashboard leaves out one that doesn't.
       const broken: string[] = []
@@ -524,6 +465,8 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       for (const f of existsSync(io.dataDir) ? readdirSync(io.dataDir) : []) {
         const m = /^actual-(\d{4}-\d{2}-\d{2})\.json$/.exec(f)
         if (m) load(() => readActual(io.dataDir, m[1]))
+        const t = /^traces-(\d{4}-\d{2}-\d{2})\.json$/.exec(f)
+        if (t) load(() => readTraces(io.dataDir, t[1]))
       }
       load(() => readStreaks(io.dataDir))
       add("data files", !broken.length, broken.length ? broken.join("; ") : `${planDates(io.dataDir).length} days planned, all readable`)
@@ -760,6 +703,34 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
       })
     },
   },
+  move: {
+    usage: "usman move BLOCK DATE [SPAN] [--from DATE] [--why TEXT]",
+    summary: 'Take a block to another day, with its lane, lever and task: move Math tomorrow, move Math +2 16:00-17:00 (or just 16:00, which keeps its length). --from is the day it is on now, today unless given. A calendar event stays where it is in the calendar; here the block goes its own way and sync brings no second one.',
+    run: (a, io) => {
+      const [key, to, at] = a.pos
+      if (!key || !to || a.pos.length > 3) throw new UsageError("which block, and to what day? usman move Math tomorrow 16:00-17:00")
+      const from = day(flag(a, "from"), io.clock())
+      const ymd = day(to, io.clock())
+      if (from === ymd) throw new UsageError("it's on that day already; usman edit changes its time")
+      const old = planFor(io, from)
+      const i = findBlock(old, key)
+      const was = old.rows[i]
+      let [start, end] = [was.start, was.end]
+      if (at !== undefined && /^\d{1,2}:\d{2}$/.test(at)) {
+        start = at.length === 4 ? `0${at}` : at
+        const stop = toMin(start) + toMin(was.end) - toMin(was.start)
+        if (stop > 1439) throw new DataError("row.end", `${was.title} wouldn't end before midnight; give both times`)
+        end = hm(stop)
+      } else if (at !== undefined) [start, end] = span(at, io.clock())
+      const why = flag(a, "why")
+      const events = loadCache(io.dataDir).calendar.events
+      const moved = moveBlock(io.dataDir, from, blockKey(was), ymd, toMin(start), toMin(end), events, changeOf(a, io))
+      if (why !== undefined) putBlock(io.dataDir, ymd, blockKey(moved), { why }, events, changeOf(a, io))
+      const row = checkRow(moved)
+      const saved = planFor(io, ymd)
+      return { data: { from, date: ymd, plan: saved }, text: `Moved ${row.title} to ${longDate(ymd).replace(/,.*$/, "")} ${row.start}.` }
+    },
+  },
   rm: {
     usage: "usman rm [DATE] BLOCK",
     summary: "Take a block off the day, found by name, start time or #position. A calendar event stays in the calendar, and sync doesn't bring it back.",
@@ -900,8 +871,12 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           ics: [{ name: "calendar name on blocks", url: "private iCal link (a secret; shown redacted)", kind: KINDS, cards: "true/false: whether (card N) in titles links a card", color: "#rrggbb" }],
           hey: { bin: "path to the hey CLI, optional", calendars: { "<HEY calendar id>": { name: "text", kind: KINDS, cards: "boolean", color: "#rrggbb" } } },
           cardsUrl: "a link with {n} for the card number, e.g. https://example.com/cards/{n}",
-          fizzy: { board: "Fizzy board id", columns: "column names shown, default Today, In Progress", bin: "path to the fizzy CLI, optional" },
+          fizzy: { board: "Fizzy board id", columns: "no longer used", bin: "path to the fizzy CLI, optional" },
           private: { label: "what private windows show as", patterns: "regexes on window titles ActivityWatch must never show" },
+          units: "km (default) or mi, for workouts imported from now on",
+          lastfm: { user: "Last.fm user name", key: "API key (a secret; shown hidden). Set both with usman connect lastfm" },
+          playing: "true to note what the Mac's Music and Spotify apps play while the dashboard is open (usman connect playing on)",
+          ai: { on: "true/false, default true", bin: "the program that answers, default claude", model: "the model it's told to use, optional" },
         },
         plan: {
           file: "<data folder>/plan-YYYY-MM-DD.json",
@@ -933,9 +908,19 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
           levers: { days: [{ date: "YYYY-MM-DD", score: "0..1", items: [{ name: "text", result: RESULTS }] }] },
           habits: [{ name: "text", card: "number, optional", days: [{ date: "YYYY-MM-DD", result: RESULTS }] }],
         },
+        tasks: {
+          file: "<data folder>/tasks.json. Change it with usman task …; a block's card is a task's number",
+          next: "the next task's number; numbers are never used again",
+          tasks: [{ n: "number", title: "text", column: COLUMNS, project: "text, optional", notes: "text, may have several lines, optional", due: "YYYY-MM-DD, optional", star: "true when it matters most: shown first, optional", steps: [{ text: "text", done: "boolean" }], comments: [{ at: "UTC ISO", who: ["you", "agent"], text: "text" }], created: "UTC ISO", finished: "UTC ISO, while it's in done" }],
+          order: "within a column: starred first, then the file's order; done is newest first",
+        },
+        traces: {
+          file: "<data folder>/traces-YYYY-MM-DD.json, what the connectors recorded on the local day it ended. Written by usman import, sync-layers and photo; not for editing",
+          traces: [{ id: "text", layer: LAYERS, start: "UTC ISO", end: "UTC ISO", title: "text", detail: "text", stats: [{ label: "text", value: "text" }], series: "numbers evenly spaced from start to end", seriesName: "text", bands: [{ start: "UTC ISO", end: "UTC ISO", name: "a sleep stage or an app" }], path: "x, y, x, y… from 0 to 1: a route's shape without its place", photo: "a file name in photos/" }],
+        },
         log: {
           file: "<data folder>/log/YYYY-MM.jsonl, one event a line, append-only; the first saved version of each day's plan is in log/first/plan-YYYY-MM-DD.json",
-          event: { at: "real time, UTC ISO", local: "the same in the app's time zone", who: ["you", "agent", "sync"], why: "text or absent", what: ["plan", "actual", "streaks", "rules"], day: "YYYY-MM-DD the change was to", simulated: "true when NOW faked the clock", changes: [{ item: ["row", "field", "entry", "lever-day", "habit", "rules"], key: "a block's id, a field name, an entry's start, a date, a habit's name", before: "state before, absent if new", after: "state after, absent if removed" }] },
+          event: { at: "real time, UTC ISO", local: "the same in the app's time zone", who: ["you", "agent", "sync"], why: "text or absent", what: ["plan", "actual", "streaks", "rules", "tasks"], day: "YYYY-MM-DD the change was to", simulated: "true when NOW faked the clock", changes: [{ item: ["row", "field", "entry", "lever-day", "habit", "rules", "task"], key: "a block's id, a field name, an entry's start, a date, a habit's name", before: "state before, absent if new", after: "state after, absent if removed" }] },
           flags: "Every command that writes takes --why TEXT (the person's reason, in their words) and --by you|agent (default: you at a terminal, agent otherwise).",
           ids: "Every block gets a permanent id (b_...) on its first save; it survives moves, renames and syncs. Leave it out for a new block; keep it when you rewrite a day with put.",
         },
@@ -949,7 +934,7 @@ const COMMANDS: Record<string, { usage: string; summary: string; run: Handler }>
 }
 
 /** The commands a person needs day to day, in the order they'd need them; the rest is setup and agents' tools. */
-const DAILY = ["now", "day", "add", "edit", "rm", "did", "score", "habit"]
+const DAILY = ["now", "day", "add", "edit", "rm", "did", "task", "score", "habit"]
 const EXAMPLES: Record<string, string> = {
   now: "usman now                              what's on, what's next",
   day: "usman day [yesterday]                  the plan and what really happened",
@@ -957,6 +942,7 @@ const EXAMPLES: Record<string, string> = {
   edit: "usman edit Run 18:00-19:00             move it (--lane habit, --skip, --missed)",
   rm: "usman rm Run                           take it off",
   did: 'usman did Run 17:20-18:00              log what you did, and when',
+  task: 'usman task                             the task board (task add "Call the bank" --due fri)',
   score: "usman score                            the curve, day by day",
   habit: "usman habit                            streaks (habit add NAME)",
 }

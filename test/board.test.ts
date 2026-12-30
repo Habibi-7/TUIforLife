@@ -1,0 +1,355 @@
+// The task board through the dashboard: the keys and mouse reports a terminal sends, and what's saved.
+// Run: npm test
+import assert from "node:assert/strict"
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+import { createTestApp } from "tui"
+import { must, quiet, TEST_CONFIG } from "./setup.ts"
+import { by } from "../src/log.ts"
+import { makeClock } from "../src/model.ts"
+import { readPlan } from "../src/store.ts"
+import { type Column, readTasks, type Task, taskOf, writeTasks } from "../src/tasks.ts"
+import { addTask, inColumn } from "../src/tasks-edit.ts"
+import { createUsman } from "../src/view.ts"
+
+const DAY = "2026-12-09"
+function setup(columns = 140, rows = 45, prepare: (d: string) => void = () => {}) {
+  const d = mkdtempSync(join(tmpdir(), "usman-board-"))
+  cpSync(join(import.meta.dirname, "..", "examples", "data"), d, { recursive: true })
+  prepare(d)
+  const usman = createUsman({ dataDir: d, clock: makeClock(`${DAY}T13:30`), config: TEST_CONFIG, ...quiet, open: async () => {} })
+  const app = createTestApp({ columns, rows, view: usman.view, keys: usman.keys, mouse: true })
+  const mouse = (code: number, x: number, y: number, up = false) => app.input(`\x1b[<${code};${x + 1};${y + 1}${up ? "m" : "M"}`)
+  const at = (what: string) => must(app.find(what), `${what} on screen`)
+  const press = (...keys: string[]) => {
+    for (const k of keys) app.press(k)
+  }
+  const paste = (s: string) => app.input(`\x1b[200~${s}\x1b[201~`)
+  const task = (n: number): Task => must(readTasks(d).tasks.find((t) => t.n === n), `#${n}`)
+  const column = (c: Column) => inColumn(readTasks(d).tasks, c).map((t) => t.n)
+  const file = () => readFileSync(join(d, "tasks.json"), "utf8")
+  app.press("v")
+  return { d, usman, app, mouse, at, press, paste, task, column, file }
+}
+const SHIFT = { left: "\x1b[1;2D", right: "\x1b[1;2C", up: "\x1b[1;2A", down: "\x1b[1;2B" }
+
+test("the board shows its columns, what's planned, and only the last two weeks of done", () => {
+  const { app, at } = setup(140, 45, (d) => {
+    const t = readTasks(d)
+    writeTasks(d, { next: t.next, tasks: t.tasks.map((x) => (x.n === 32 ? taskOf(x, { finished: "2026-11-01T12:00:00Z" }) : x)) }, by("you"))
+  })
+  for (const s of ["INBOX  3", "NEXT  4", "DOING  4", "DONE  1", "due today", "due Mon", "due Dec 20", "2/4", "“ 2", "1 older"]) at(s)
+  assert.equal(app.find("Book the dentist"), null)
+  // The next block of #13 is today at 12:45.
+  at("▸ today 12:45")
+  assert.ok(at("★ Calculus exam prep").y < at("Math problem set 9").y)
+})
+
+test("arrows and letters move the pick; shift moves the card, u puts it back", () => {
+  const { app, press, column, file } = setup()
+  const before = file()
+  press("left", "down")
+  app.input(SHIFT.right)
+  assert.deepEqual(column("doing"), [33, 51, 13, 50, 49])
+  press("u")
+  assert.equal(file(), before)
+  press("K", "J")
+  assert.deepEqual(column("next"), [55, 37, 51, 56])
+  press("J", "J")
+  assert.deepEqual(column("next"), [55, 37, 56, 51], "the end is the end")
+  press("K", "K", "K")
+  assert.deepEqual(column("next"), [55, 51, 37, 56], "a starred card stays on top")
+})
+
+test("space finishes and picks the next one; * stars; D deletes and u brings it back", () => {
+  const { app, press, task, column, at } = setup()
+  press("down", "space", "space")
+  assert.deepEqual(column("doing"), [33, 49])
+  assert.deepEqual(column("done").slice(0, 2).sort(), [13, 50])
+  assert.equal(must(task(13).finished, "a finish time").slice(0, 10), DAY)
+  press("*")
+  assert.equal(task(49).star, true)
+  press("*", "D")
+  assert.deepEqual(column("doing"), [33])
+  at("u brings it back")
+  press("u")
+  assert.deepEqual(column("doing"), [33, 49])
+  press("right", "d")
+  assert.equal(app.find("Back in Next") !== null, true)
+})
+
+test("n adds cards in a row, understanding project, star and due, and keeps an unfinished line", () => {
+  const { app, press, task, column, at, usman } = setup()
+  press("left", "left", "n")
+  app.type("Quit vim? #sch")
+  at("tab School")
+  press("tab")
+  app.type("! fri")
+  at("★  School  due Fri")
+  press("enter")
+  assert.deepEqual([task(61).title, task(61).project, task(61).due, task(61).star, task(61).column], ["Quit vim?", "School", "2026-12-11", true, "inbox"])
+  app.type("Second")
+  press("enter")
+  app.type("Half a th")
+  press("escape")
+  assert.deepEqual(column("inbox"), [61, 62, 57, 58, 59])
+  assert.equal(usman.state.page, "tasks")
+  press("n")
+  at("Half a th")
+  app.type("ought")
+  press("enter", "enter")
+  assert.equal(task(63).title, "Half a thought")
+  // Done typing: the letters are keys again.
+  press("v")
+  assert.equal(usman.state.page, "plan")
+})
+
+test("/ filters as it's typed, in comments too; f goes through the projects; Esc clears, then leaves", () => {
+  const { app, press, at, usman } = setup()
+  press("/")
+  app.type("dana")
+  at("1 found")
+  assert.equal(app.find("Usman project"), null)
+  press("enter", "escape")
+  at("Usman project")
+  press("f", "f")
+  at("Renew passport")
+  assert.equal(app.find("Usman project"), null)
+  press("escape")
+  assert.equal(usman.state.page, "tasks")
+  press("escape")
+  assert.equal(usman.state.page, "plan")
+})
+
+test("dragging a card to another column drops it where the gap opened; Esc leaves it", () => {
+  const { app, mouse, at, column, file, press } = setup()
+  const before = file()
+  const from = at("Usman project")
+  const to = at("Renew passport")
+  mouse(0, from.x + 2, from.y)
+  mouse(32, to.x + 6, to.y)
+  at("╭╌")
+  at("put it here")
+  assert.equal(file(), before, "nothing is saved while it hangs")
+  press("escape")
+  mouse(0, to.x + 6, to.y, true)
+  assert.equal(file(), before)
+  mouse(0, from.x + 2, from.y)
+  mouse(32, to.x + 6, to.y)
+  mouse(0, to.x + 6, to.y, true)
+  assert.deepEqual(column("next"), [55, 51, 13, 37, 56])
+  assert.equal(app.find("╭╌"), null)
+  press("u")
+  assert.equal(file(), before)
+})
+
+test("dragging within a column reorders it, never above a starred card, and over Later puts it off", () => {
+  const { mouse, at, column } = setup()
+  const drag = (what: string, dx: number, dy: number) => {
+    const p = at(what)
+    mouse(0, p.x + 2, p.y)
+    mouse(32, p.x + 2 + dx, p.y + dy)
+    mouse(0, p.x + 2 + dx, p.y + dy, true)
+  }
+  drag("Statistics project", 0, 8 - at("Statistics project").y)
+  assert.deepEqual(column("next"), [55, 56, 51, 37])
+  drag("Statistics project", 0, 20)
+  assert.deepEqual(column("next"), [55, 51, 37, 56])
+  const p = at("New running shoes")
+  drag("New running shoes", 136 - p.x - 2, 1)
+  assert.deepEqual(column("later"), [58, 52, 54, 48])
+  at("LATER  4")
+})
+
+test("a click picks, a second opens; + adds there; the wheel scrolls one column", () => {
+  const { app, at, task } = setup(140, 24)
+  const p = at("Math problem set 9")
+  app.click(p.x, p.y)
+  assert.equal(app.find("Write a comment"), null)
+  app.click(p.x, p.y)
+  at("#51")
+  at("Write a comment")
+  app.press("escape")
+  at("more")
+  app.wheel(p.x, p.y, "down")
+  assert.equal(app.find("★ Calculus exam prep"), null)
+  at("Library Job")
+  const next = at("NEXT  4")
+  app.click(next.x + 25, next.y)
+  app.type("Here")
+  app.press("enter")
+  assert.equal(task(61).column, "next")
+})
+
+test("the open card: a comment posts with Enter, Alt+Enter is a new line, and a draft waits", () => {
+  const { app, press, task, at, usman } = setup()
+  press("enter")
+  app.type("very quick ?")
+  assert.equal(usman.state.page, "tasks", "letters are text here")
+  app.input("\x1b\r")
+  app.type("second line")
+  press("enter")
+  const c = task(33).comments
+  assert.deepEqual([c.length, c[2].who, c[2].text], [3, "you", "very quick ?\nsecond line"])
+  at("just now")
+  app.type("not yet")
+  press("escape")
+  assert.equal(app.find("Library Job: weekly report"), null)
+  press("enter")
+  at("not yet")
+})
+
+test("fields save when they're left, once each, and u takes them back one by one", () => {
+  const { app, press, task, file, usman, paste } = setup()
+  const before = file()
+  press("enter", "tab")
+  app.type(" for Dana")
+  assert.equal(file(), before, "nothing is saved while typing")
+  press("tab")
+  assert.equal(task(33).title, "Library Job: weekly report for Dana")
+  paste("First line\nsecond line")
+  press("escape")
+  assert.equal(task(33).notes, "First line\nsecond line")
+  assert.equal(usman.state.undo.length, 2)
+  press("u", "u")
+  assert.equal(file(), before)
+  press("enter", "tab", "down", "down")
+  app.type("scho")
+  press("right", "down")
+  app.type("nonsense")
+  press("down")
+  assert.ok(app.find("isn't a date"))
+  press("ctrl+u")
+  app.type("fri")
+  press("down")
+  assert.deepEqual([task(33).project, task(33).due], ["School", "2026-12-11"])
+})
+
+test("steps: check, add, edit, reorder and remove", () => {
+  const { app, press, task, paste, at, usman } = setup()
+  const steps = () => task(33).steps.map((s) => `${s.done ? "x" : "-"} ${s.text}`)
+  press("enter", "tab", "tab", "tab")
+  press("space")
+  assert.equal(steps()[2], "x Chart returns by week")
+  app.input(SHIFT.down)
+  assert.equal(steps()[3], "x Chart returns by week")
+  press("up", "enter")
+  app.type(" today")
+  press("enter")
+  assert.equal(steps()[2], "- Send it to Dana today")
+  press("D")
+  assert.equal(steps().length, 3)
+  assert.equal(usman.state.page, "tasks")
+  press("a")
+  app.type("One more")
+  press("enter")
+  paste("- [ ] Two\n- [ ] Three")
+  assert.deepEqual(steps().slice(3), ["- One more", "- Two", "- Three"])
+  const s = at("○  Two")
+  app.click(s.x, s.y)
+  assert.equal(steps()[4], "x Two")
+})
+
+test("a click moves an open card to another column and stars it; its plan is a click away", () => {
+  const { app, press, task, at, usman, d } = setup()
+  press("enter")
+  app.click(at("Column").x + 18, at("Column").y)
+  assert.equal(task(33).column, "next")
+  app.click(at("★ starred").x, at("★ starred").y)
+  assert.equal(task(33).star, undefined)
+  app.click(at("Planned").x + 12, at("Planned").y)
+  assert.equal(usman.state.page, "plan")
+  const row = must(readPlan(d, DAY), "the plan").rows[(usman.state.selection as { index: number }).index]
+  assert.equal(row.card, 33)
+})
+
+test("p plans a card: the form is filled in and the block is linked", () => {
+  const { app, press, d, usman } = setup()
+  press("left", "down", "down", "p")
+  assert.equal(usman.state.page, "plan")
+  assert.ok(app.find("Renew passport"))
+  press("enter")
+  const mine = must(readPlan(d, DAY), "the plan").rows.filter((r) => r.card === 37)
+  assert.equal(mine.length, 2)
+})
+
+test("it fits every size, empty, broken, and with long words", () => {
+  for (const [w, h] of [[80, 24], [100, 30], [120, 40], [200, 60], [80, 10], [80, 8]])
+    for (const keys of [[], ["enter"], ["n"], ["right", "right"], ["enter", "tab", "tab"]]) {
+      const { app, press } = setup(w, h, (d) => {
+        const t = readTasks(d)
+        writeTasks(d, addTask(t, { title: "Donaudampfschifffahrtsgesellschaft".repeat(4), column: "doing", project: "A project with a very long name indeed", notes: "日本語のメモ".repeat(30), due: DAY, star: true, steps: ["x".repeat(300)] }, "2026-12-09T12:00:00Z"), by("you"))
+      })
+      press(...keys)
+      for (const l of app.screen()) assert.ok([...l].length <= w)
+    }
+  const empty = setup(100, 30, (d) => writeFileSync(join(d, "tasks.json"), '{"next":1,"tasks":[]}'))
+  empty.at("Press n and type your first task")
+  empty.press("j", "k", "enter", "space", "D", "J", "n")
+  empty.app.type("First")
+  empty.press("enter", "escape")
+  assert.equal(empty.task(1).title, "First")
+  const broken = setup(100, 30, (d) => writeFileSync(join(d, "tasks.json"), "{"))
+  broken.at("is not valid JSON")
+  broken.press("n", "enter", "space", "escape")
+  assert.equal(broken.usman.state.page, "plan")
+  assert.equal(broken.file(), "{")
+})
+
+test("a card changed or removed by an agent while it's open is redrawn, and typing isn't lost", () => {
+  const { app, press, d, at } = setup()
+  press("enter")
+  app.type("My words")
+  const t = readTasks(d)
+  writeTasks(d, { next: t.next, tasks: t.tasks.map((x) => (x.n === 33 ? taskOf(x, { title: "Renamed by an agent" }) : x)) }, by("agent"))
+  app.resize(140, 45)
+  at("Renamed by an agent")
+  at("My words")
+  writeTasks(d, { next: t.next, tasks: t.tasks.filter((x) => x.n !== 33) }, by("agent"))
+  app.resize(140, 45)
+  assert.equal(app.find("Write a comment"), null)
+  press("j", "enter")
+})
+
+test("the side panel lists Doing and Next, and what's on the board can be pointed at", () => {
+  const { app, press, at, usman } = setup()
+  press("v", "f")
+  at("TASKS")
+  at("33 ★ Library Job")
+  press("v", "i")
+  assert.equal(usman.state.page, "tasks")
+  assert.ok(app.screen().length)
+})
+
+test("nothing asks for frames once a moved card has settled", () => {
+  const { app } = setup()
+  app.input(SHIFT.left)
+  assert.equal(app.frame.animating, true)
+  for (let i = 0; i < 12; i++) app.advance(60)
+  assert.equal(app.frame.animating, false)
+})
+
+test("a picked card can be dragged: only letting go without moving opens it", () => {
+  const { app, mouse, at, column } = setup()
+  const from = at("Usman project")
+  app.click(from.x, from.y)
+  mouse(0, from.x, from.y)
+  assert.equal(app.find("Write a comment"), null)
+  mouse(32, at("INBOX").x, 20)
+  mouse(0, at("INBOX").x, 20, true)
+  assert.equal(app.find("Write a comment"), null)
+  assert.ok(column("inbox").includes(13))
+})
+
+test("steps are dragged into another order", () => {
+  const { mouse, at, press, task } = setup()
+  press("enter")
+  const from = at("Send it to Dana")
+  mouse(0, from.x, from.y)
+  mouse(32, from.x, from.y - 3)
+  assert.equal(at("Send it to Dana").y, from.y - 3)
+  mouse(0, from.x, from.y - 3, true)
+  assert.equal(task(33).steps[0].text, "Send it to Dana")
+})

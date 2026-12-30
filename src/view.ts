@@ -2,11 +2,11 @@
 // createUsman returns the view and key handler; app.ts runs them, the test drives them headlessly.
 // The look: neutral text on the terminal's own background, a soft red for levers, and
 // texture from ordered dithering (src/pixels.ts) instead of filled backgrounds.
-import { type Color, type Frame, type Key, type Rect, split, type StyleInput, text, truncate } from "tui"
+import { type Color, createDrag, createFilter, createListNavigation, createPopup, createResize, type DragSample, drawMatches, type Filter, type Frame, type Key, positionRect, type Rect, scrollIntoView, split, type StyleInput, text, truncate } from "tui"
 import { join } from "node:path"
-import { compound, curveNote, gameStart, ideal } from "./compound.ts"
+import { compound, curveNote, gameStart, ideal, pace } from "./compound.ts"
 import { type ArtStyle, bayer, brailleArt, dot as putDot, dotField, drawDots, loadPpm, makeDots, type Picture } from "./pixels.ts"
-import { type DayGrid, type LaneId, layDay, type Placed, rowAt, VIEW_FROM } from "./lanes.ts"
+import { type DayGrid, type LaneId, laneOf, layDay, type Placed, rowAt, VIEW_FROM, ZOOMS } from "./lanes.ts"
 import {
   addDays,
   blockKey,
@@ -14,12 +14,13 @@ import {
   cardUrl,
   dayName,
   dayProgress,
-  type FizzyCard,
+  type Habit,
   habitStats,
   hm,
   type Kind,
   type LeverDay,
   longDate,
+  nameOf,
   nowPosition,
   parseTimeEdit,
   rowOf,
@@ -31,16 +32,29 @@ import {
   toMin,
   type Wall,
   weekday,
-  zoned,
 } from "./model.ts"
+import { createAsk, type Think } from "./ask.ts"
+import type { Io } from "./args.ts"
+import { createBoard } from "./board.ts"
+import { runCli } from "./cli.ts"
+import type { Host, Part, Thing } from "./part.ts"
+import { createStack, type StackData } from "./stack.ts"
+import { readTasks, tasksPath, type Tasks } from "./tasks.ts"
+import { addPhoto, droppedPhotos } from "./connect-photo.ts"
+import { during, LAYERS, minutesOn, readTraces, type Trace, tracesPath } from "./traces.ts"
+import { drawStripRow, STRIP, stripRow } from "./strip.ts"
+import { createWeek } from "./week.ts"
 import { type Cache, type Fetched, loadCache, mergeEvents, saveCache } from "./sources.ts"
 import { calendarSetups, type Config, configSources, defaultConfig } from "./config.ts"
 import type { AwDay } from "./aw.ts"
 import { choiceField, type Choice, complete, type Form, formKey, setTime, textField, timeField, valueOf } from "./form.ts"
 import { AWAY, blockOf, counts, type Verdict } from "./happened.ts"
 import { by } from "./log.ts"
-import { type History, history, saveSeen, verdictsOf } from "./score.ts"
-import { type Actual, carve, checkActual, checkRow, dirStamp, entryOf, known, loadPlan, newPlan, planOf, type PlanFile, readActual, readPlan, readSeen, readStreaks, stamp, syncPlanFile, writeActual, writePlan } from "./store.ts"
+import { ASK, BOX_BG, CUR_BG, DONE, GUESS, GUESS_BG, GUESS_DIM, LAV, LEVER, MISSED, NOWHERE, RAMP, REAL, REAL_BG, REAL_DIM, RED, S, SEL_BG, SEL_BG_DARK, SEL_MARK_DARK, SEL_MARK_LIGHT, TXT, boxAt, calendarRamps, charKey, heatColor, isLight, within, wrap } from "./theme.ts"
+import { type History, history, isHabit, saveSeen, verdictsOf } from "./score.ts"
+import { type Actual, carve, checkActual, checkRow, dirStamp, entryOf, everyBlock, type FileChange, fileStamp, filesChanged, filesNow, known, loadPlan, newPlan, planOf, type PlanFile, putBack, readActual, readPlan, readSeen, readStreaks, stamp, syncPlanFile, writeActual, writePlan, writeStreaks } from "./store.ts"
+
+export { ASK, CUR_BG, DONE, MISSED, SEL_BG, SEL_BG_DARK } from "./theme.ts"
 
 interface Deps {
   dataDir: string
@@ -51,8 +65,8 @@ interface Deps {
   configError?: string | null
   /** Every configured calendar's events for the week of a day (read-only). */
   fetchEvents: (ymd: string) => Promise<Fetched>
-  /** The card panel's cards (read-only). Only called when a card board is set up. */
-  fetchCards: () => Promise<FizzyCard[]>
+  /** The model behind asking (Ctrl+K). Left out, asking says how to set one up. */
+  think?: Think | null
   /** ActivityWatch's window and AFK events around a day, read-only. Left out, there are no guesses. */
   fetchAw?: (ymd: string) => Promise<AwDay>
   open: (url: string) => Promise<void>
@@ -62,98 +76,9 @@ interface Deps {
   writeCache?: boolean
 }
 
-// ---------- palette ----------
-// Lavender blue and red on the terminal's dark background. Everything else is a step of those two.
-const TXT = { primary: "#e9e7ff", secondary: "#a09cc6", faint: "#5d5a80" } as const
-const LAV = "#9aa5ff" as Color
-const RED = "#ff4d5e" as Color
-/** What actually happened: red, a solid bar where the plan is dots. */
-const REAL = RED
-const REAL_DIM = "#a8434f" as Color
-const REAL_BG = "#2a1519" as Color
-/** ActivityWatch's guesses: blue, apart from the red of what you or an agent wrote, and the plan's dots. */
-const GUESS = "#4fb3ff" as Color
-/** The list view's verdict on past blocks: green when it happened, red when it didn't. */
-export const DONE = "#4cc38a" as Color
-export const MISSED = RED
-/** A past block nobody answered for. */
-export const ASK = "#e0b060" as Color
-const GUESS_DIM = "#3a7fb4" as Color
-const GUESS_BG = "#0f1f2d" as Color
-/** Lever blocks: a soft red, lighter than the red of what happened and of now. */
-const LEVER: Color = "#ff8a95"
-export const CUR_BG: Color = "#1d1c38"
-/** The focused (selected) block: a dark shade on a light terminal, a lighter one on a dark terminal. */
-export const SEL_BG: Color = "#17162b"
-export const SEL_BG_DARK: Color = "#3d3b6e"
-/** The bar beside the focused block. */
-const SEL_MARK_DARK: Color = "#ffffff"
-const SEL_MARK_LIGHT: Color = "#4750b0"
-/** Whether a `#rrggbb` background is light. Unknown counts as dark. */
-function isLight(bg: string | null | undefined): boolean {
-  const m = bg ? /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(bg) : null
-  if (!m) return false
-  const [r, g, b] = [m[1], m[2], m[3]].map((h) => parseInt(h, 16) / 255)
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5
-}
-/** Behind the form and the key list, on any terminal. */
-const BOX_BG: Color = "#17162b"
 /** Set from the terminal's background on each draw. */
 let selBg: Color = SEL_BG_DARK
 let selMark: Color = SEL_MARK_DARK
-/** Dither ramps, dark to light, 0xrrggbb. -1 is empty: the terminal's own background. */
-const RAMP = {
-  lav: [-1, 0x1b1c3d, 0x2c3070, 0x4750b0, 0x7681ea, 0x9aa5ff, 0xc9ceff, 0xeeeeff],
-  red: [-1, 0x2a0c18, 0x55142a, 0x8f1f3a, 0xd23a52, 0xff4d5e, 0xff8a95],
-  lever: [-1, 0x6a1f33, 0xa52e47, 0xe0475e, 0xff8a95],
-  block: [-1, 0x343a8c, 0x5560cc, 0x8a94f5, 0xb4bbff],
-  dim: [-1, 0x2a2945, 0x3a3860, 0x4d4b78],
-}
-/** Ramps for calendars with no color of their own, handed out in the config's order. */
-const CAL_RAMPS = [
-  [-1, 0x6a1f33, 0xa52e47, 0xe0475e],
-  [-1, 0x343a8c, 0x5560cc, 0x8a94f5],
-  [-1, 0x5e2c56, 0x91467f, 0xc46aa8],
-  [-1, 0x2f4fa8, 0x4a74dc, 0x7aa5ff],
-  [-1, 0x1f4a4a, 0x2e7373, 0x4fb0a8],
-  [-1, 0x5a4a1f, 0x8c7330, 0xc9a54a],
-]
-/** A ramp from one #rrggbb color: three steps darkening to the background. */
-function rampOf(hex: string): number[] {
-  const c = parseInt(hex.slice(1), 16)
-  const scale = (f: number) => (Math.round(((c >> 16) & 255) * f) << 16) | (Math.round(((c >> 8) & 255) * f) << 8) | Math.round((c & 255) * f)
-  return [-1, scale(0.45), scale(0.7), c]
-}
-/** Each calendar's ramp for dithered block bodies, by the name blocks carry. */
-function calendarRamps(c: Config): Map<Cal, number[]> {
-  const m = new Map<Cal, number[]>()
-  calendarSetups(c).forEach((s, i) => m.set(s.name, s.color ? rampOf(s.color) : CAL_RAMPS[i % CAL_RAMPS.length]))
-  return m
-}
-const S = {
-  title: { fg: TXT.primary, bold: true } as StyleInput,
-  primary: { fg: TXT.primary } as StyleInput,
-  secondary: { fg: TXT.secondary } as StyleInput,
-  faint: { fg: TXT.faint } as StyleInput,
-  lane: { fg: TXT.faint, bold: true } as StyleInput,
-  section: { fg: TXT.secondary, bold: true } as StyleInput,
-  hourRule: { fg: "#26253d" } as StyleInput,
-  actual: { fg: TXT.faint, italic: true } as StyleInput,
-  grind: { fg: RED, bold: true } as StyleInput,
-  play: { fg: LAV, bold: true } as StyleInput,
-  leverText: { fg: LEVER, bold: true } as StyleInput,
-  score: { fg: LAV, bold: true } as StyleInput,
-  nowLabel: { fg: RED, bold: true } as StyleInput,
-  nowLine: { fg: RED } as StyleInput,
-  free: { fg: LAV, bold: true } as StyleInput,
-  red: { fg: RED, bold: true } as StyleInput,
-  warn: { fg: "#ff8a95" } as StyleInput,
-  key: { fg: TXT.secondary, bold: true } as StyleInput,
-  signalLabel: { fg: "#d23a52", bold: true } as StyleInput,
-}
-/** Lever heat: empty, then the lavender ramp by score. */
-const HEAT: Color[] = ["#23223f", "#2c3070", "#4750b0", "#7681ea", "#c9ceff"]
-const heatColor = (score: number): Color => (score <= 0 ? HEAT[0] : score < 0.34 ? HEAT[1] : score < 0.67 ? HEAT[2] : score < 1 ? HEAT[3] : HEAT[4])
 const CHART_VIEWS = ["sofar", "year", "log", "month"] as const
 
 /** A background fetch: idle until first asked, then loading, then ok or failed until asked again. */
@@ -170,10 +95,82 @@ interface Happened {
   planned: Row | null
   same: boolean
 }
+/**
+ * A drag on the lanes: a block picked up (move), its last row pulled (end), or an empty stretch
+ * marked out for a new one (new). Nothing is saved until the button is let go.
+ */
+interface Drag {
+  what: "move" | "end" | "new"
+  /** The block it's about (blockKey) and its title; "" for a new one. */
+  key: string
+  title: string
+  start: number
+  end: number
+  lane: LaneId
+  /** The grid row that was pressed: what counts is how far the pointer is from it, scrolled or not. */
+  grab: number
+  x: number
+  y: number
+  /** Space while dragging: the blocks after it move along, but for the fixed ones. */
+  push: boolean
+}
+/** One line of a menu: its key, and what it does. */
+interface MenuItem {
+  key: string
+  label: string
+  run: () => void
+}
+/** Something on screen that says more under the pointer, and may do something when clicked. */
+interface Spot {
+  x: number
+  y: number
+  columns: number
+  rows: number
+  /** Lines shown beside the pointer; "" shows nothing. */
+  tip: string
+  press: (() => void) | null
+}
+/** The stretch of days the curve shows: from day `from` on, `days` long. */
+interface Span {
+  from: number
+  days: number
+  /** Moved along by a drag: zooming then stays where it was put. */
+  held: boolean
+}
+/** A change to one block, by its blockKey. */
+interface Move {
+  key: string
+  patch: Partial<Row>
+}
+interface Menu {
+  title: string
+  items: MenuItem[]
+  at: number
+  /** The cell it opened from, and where it was drawn. */
+  x: number
+  y: number
+  rect: Rect
+}
+/** The finder (/): every planned block as a line, the ones that match, and the one Enter goes to. */
+interface Finder {
+  query: string
+  lines: string[]
+  blocks: { day: string; block: string }[]
+  filter: Filter
+  at: number
+  top: number
+  /** Where its results were drawn, for clicks. */
+  rect: Rect
+}
 /** Every key, for ?. */
 const HELP: [string, string][] = [
   ["↑↓  ←→  t", "select a block, change the day, back to today"],
-  ["n", "new block (or double-click an empty spot)"],
+  ["/", "find a block on any day"],
+  ["Space", "everything you can do to a block (or right-click it)"],
+  ["drag", "a block or its last row; Space takes the rest along"],
+  ["<  >", "this block and all after it, 15 minutes earlier or later"],
+  ["z Z 0", "zoom the hours (or the big curve) in, out, reset"],
+  ["n", "new block (or drag over an empty spot)"],
   ["e  Enter", "change its title, time or lane (or double-click it)"],
   [",  .", "15 minutes earlier, later"],
   ["-  =", "15 minutes shorter, longer"],
@@ -185,17 +182,21 @@ const HELP: [string, string][] = [
   ["c", "confirm the ? blocks one by one"],
   ["x", "skip: it couldn't happen, so it doesn't count"],
   ["w", "why: the reason, for any block (x and a \"no\" ask by themselves)"],
-  ["a  v", "what really happened; the flat list"],
+  ["v  W  Tab", "tasks; the week; the layers of this block"],
+  ["i  Ctrl+K", "point or circle, say what should happen, and it does"],
+  ["a  V", "what really happened; the flat list"],
   ["m  s", "the day's signal, reminder and mode; signal done or open"],
-  ["g  f", "the curve's scale; the card panel"],
-  ["o", "open its card in the browser"],
+  ["g G f", "the curve's scale; the curve, big; tasks beside the plan"],
+  ["mouse", "point, click a habit or day, wheel on hours or curve"],
+  ["o", "open its task"],
   ["r  q", "refresh; quit"],
-  ["", ""],
   ["✓ ≈ ✗ – ?", "done, assumed done, not done, skipped, not confirmed"],
 ]
 const FLASH_MS = 6000
 /** Two clicks on the same spot this close together open the form. */
 const DOUBLE_CLICK_MS = 450
+/** A dragged block lands on quarter hours. */
+const SNAP = 15
 /** In the actual view, columns of each lane left to the faded plan's start and title. */
 const ACT_OFF = 16
 /** The lanes by the number key that moves a block there, and in the form. */
@@ -233,22 +234,6 @@ const HANDS: ArtStyle = {
   crop: [0, 0.24, 1, 0.84],
 }
 
-/** Words into lines of at most `w` columns; a word longer than a line is cut. */
-function wrap(s: string, w: number): string[] {
-  const out: string[] = []
-  let line = ""
-  for (const word of s.split(/\s+/).filter(Boolean)) {
-    if (!line) line = word.slice(0, w)
-    else if (line.length + 1 + word.length <= w) line += " " + word
-    else {
-      out.push(line)
-      line = word.slice(0, w)
-    }
-  }
-  if (line) out.push(line)
-  return out
-}
-
 /** One change made here, so u can take it back if nothing else touched the day since. */
 interface Step {
   day: string
@@ -256,6 +241,12 @@ interface Step {
   plan: PlanFile
   actual: Actual[]
   after: string
+  /** A habit's own log, when that's what changed: the file before, and after. */
+  log: { before: Streaks; after: string } | null
+  /** Every file it touched, when it went across files (tasks, the week, asking): undone all at once. */
+  files: FileChange[]
+  /** Made from the side panel, for a day that wasn't on screen: u doesn't go there. */
+  apart: boolean
 }
 /** The kinds of place a verdict came from, for the footer. */
 const HOW: Record<Verdict["how"], string> = { you: "", seen: "seen on your computer", usual: "assumed: it's your usual", "": "" }
@@ -272,14 +263,17 @@ export function createUsman(deps: Deps) {
     selection: { mode: "follow" } as Selection,
     /** lanes: the plan in layers; list: the flat list; actual: what happened laid over a faded plan. */
     layout: "lanes" as "lanes" | "list" | "actual",
-    panel: "stats" as "stats" | "cards",
+    panel: "stats" as "stats" | "tasks",
     /** Which compounding view: a year, a year on a log scale, or the first month. */
     chart: 0,
     art: undefined as Picture | null | undefined,
     cache: loadCache(deps.dataDir) as Cache,
-    /** Calendar fetches by day, and the one card fetch. */
+    /** Calendar fetches by day. */
     fetches: new Map<string, Fetch>(),
-    fizzy: { state: "idle" } as Fetch,
+    /** What fills the space between the header and the footer. */
+    page: "plan" as "plan" | "tasks" | "week" | "layers",
+    /** The layers of something recorded, when no block is what's being looked into: a night's sleep. */
+    look: null as Row | null,
     flash: null as Flash,
     /** The files as last read, and what they were read for, so outside edits (the CLI, an agent) show up. */
     data: null as null | { key: string; plan: Plan; planError: string | null; actual: Actual[]; written: Actual[]; actualError: string | null; streaks: Streaks; streaksError: string | null },
@@ -298,6 +292,8 @@ export function createUsman(deps: Deps) {
     form: null as Form | null,
     names: [] as string[],
     formSpan: ["09:00", "09:30"] as [string, string],
+    /** The task a new block is for, from the board. */
+    formCard: null as number | null,
     /** The questions c is going through; the first is on screen. */
     asking: null as null | { day: string; block: string }[],
     /** The full key list (?). */
@@ -305,8 +301,20 @@ export function createUsman(deps: Deps) {
     /** What each change made here looked like before and after, newest last. */
     undo: [] as Step[],
     /** Where each block was drawn, so a click knows which one it hit. */
-    hits: [] as { x0: number; x1: number; y: number; i: number }[],
+    hits: [] as { x0: number; x1: number; y: number; i: number; last: boolean }[],
     lastClick: { spot: "", at: 0 },
+    drag: null as Drag | null,
+    menu: null as Menu | null,
+    find: null as Finder | null,
+    /** Where the pointer is, until a key is pressed; what's under it, as last drawn. */
+    pointer: null as null | { x: number; y: number },
+    spots: [] as Spot[],
+    /** The curve over the whole plan area, the days it shows when zoomed, and where it's drawn. */
+    big: false,
+    span: null as Span | null,
+    plot: null as null | { rect: Rect; from: number; days: number; last: number },
+    /** The parts whose edges can be dragged, as last drawn. */
+    parts: { main: NOWHERE, chart: NOWHERE, strip: NOWHERE },
     redraw: () => {},
     quit: () => {},
   }
@@ -421,28 +429,11 @@ export function createUsman(deps: Deps) {
       .catch((err: Error) => st.fetches.set(ymd, { state: "failed", message: err.message }))
       .finally(() => st.redraw())
   }
-  function fetchCards() {
-    if (!cfg.fizzy) return
-    if (st.fizzy.state === "loading") return
-    st.fizzy = { state: "loading" }
-    deps
-      .fetchCards()
-      .then((cards) => {
-        st.cache.cards = { cards, fetchedAt: Date.now() }
-        st.fizzy = { state: "ok", at: Date.now() }
-        persist()
-      })
-      .catch((err: Error) => {
-        st.fizzy = { state: "failed", message: err.message }
-      })
-      .finally(() => st.redraw())
-  }
   function refresh() {
     st.data = null
     st.flash = null
     st.lastPoll = Date.now()
     fetchDay(st.day)
-    fetchCards()
     fetchActivity(st.day)
   }
   /** ActivityWatch for a day up to today; quietly nothing if it isn't running. */
@@ -500,6 +491,11 @@ export function createUsman(deps: Deps) {
   function header(frame: Frame, r: Rect, now: Wall, p: Plan) {
     let x = text(frame, r.x + 1, r.y, longDate(st.day), S.title)
     if (st.day === now.ymd) x = text(frame, x + 2, r.y, "today", S.faint)
+    else {
+      const from = x + 2
+      x = text(frame, from, r.y, "↩ today", S.score)
+      spot({ x: from, y: r.y, columns: x - from, rows: 1 }, "", () => keys(charKey("t")))
+    }
     if (p.mode) x = text(frame, x + 3, r.y, p.mode.toUpperCase(), /play/i.test(p.mode) ? S.play : S.grind)
     const clock = `${hm(now.min)}:${now.sec < 10 ? "0" + now.sec : now.sec}`
     x = text(frame, x + 3, r.y, clock, S.primary)
@@ -567,8 +563,10 @@ export function createUsman(deps: Deps) {
     }
     const next = rows[nextIdx]
     x = text(frame, x + 6, y, "Next", S.secondary, clip)
+    const from = x + 2
     x = text(frame, x + 2, y, next.title, S.primary, clip)
-    text(frame, x + 1, y, next.start, S.secondary, clip)
+    const end = text(frame, x + 1, y, next.start, S.secondary, clip)
+    spot({ x: from, y, columns: end - from, rows: 1 }, "Select it", () => goBlock(st.day, blockKey(next)))
   }
 
   /** Line 3, only when the plan has one: the day's signal (its limiting factor). Its `next` action stays in the data but isn't drawn: "Next" is the next block. */
@@ -582,7 +580,8 @@ export function createUsman(deps: Deps) {
     const clip = { x: r.x, y: r.y, columns: r.columns - 1, rows: 1 }
     let x = text(frame, r.x + 1, r.y, "Signal", S.signalLabel, clip)
     x = text(frame, x + 2, r.y, truncate(signal, Math.max(0, r.columns - 2 - (x + 2 - r.x) - tag.length - 2)), S.primary, clip)
-    text(frame, x + 2, r.y, tag, tagStyle, clip)
+    const end = text(frame, x + 2, r.y, tag, tagStyle, clip)
+    spot({ x: x + 2, y: r.y, columns: end - x - 2, rows: 1 }, status === "done" ? "Open again (s)" : "Mark it done (s)", () => keys(charKey("s")))
   }
 
   /** The block the keys act on, or null on an empty day. */
@@ -594,13 +593,25 @@ export function createUsman(deps: Deps) {
   const file = (): PlanFile => readPlan(deps.dataDir, st.day) ?? planOf(newPlan(st.day), { rows: plan().rows.map((r) => rowOf(r)) })
   const written = (): Actual[] => readActual(deps.dataDir, st.day).entries
   const state = () => JSON.stringify([readPlan(deps.dataDir, st.day), written()])
+  let apart = false
+  /** Does something to another day without leaving the one on screen. */
+  function onDay(ymd: string, run: () => void) {
+    const back = st.day
+    st.day = ymd
+    apart = ymd !== back
+    st.data = null
+    run()
+    st.day = back
+    apart = false
+    st.data = null
+  }
   /** Runs one change made here: it can be undone, it lands at once, and what it did (or why not) shows in the footer. */
   function change(run: () => string): boolean {
     try {
       const before = { plan: file(), actual: written() }
       const what = run()
       st.data = null
-      st.undo.push({ day: st.day, what, plan: before.plan, actual: before.actual, after: state() })
+      st.undo.push({ day: st.day, what, plan: before.plan, actual: before.actual, after: state(), log: null, files: [], apart })
       if (st.undo.length > UNDO) st.undo.shift()
       say(what)
       return true
@@ -614,8 +625,24 @@ export function createUsman(deps: Deps) {
   function undo() {
     const last = st.undo.pop()
     if (!last) return say("Nothing to undo.")
-    if (st.day !== last.day) goto(last.day)
-    if (state() !== last.after) return say("That day changed since, so it can't be undone.")
+    const stale = "That day changed since, so it can't be undone."
+    if (last.files.length) {
+      if (!putBack(deps.dataDir, last.files)) return say("Something changed since, so it can't be undone.")
+      st.data = null
+      return say(`Undone: ${last.what}`)
+    }
+    if (last.log) {
+      if (JSON.stringify(readStreaks(deps.dataDir)) !== last.log.after) return say(stale)
+      writeStreaks(deps.dataDir, last.log.before, by("you", "undo"))
+      st.data = null
+      return say(`Undone: ${last.what}`)
+    }
+    if (st.day !== last.day && !last.apart) goto(last.day)
+    let same = false
+    onDay(last.day, () => {
+      same = state() === last.after
+    })
+    if (!same) return say(stale)
     writePlan(deps.dataDir, last.plan, by("you", "undo"))
     writeActual(deps.dataDir, { date: last.day, entries: last.actual }, by("you", "undo"))
     st.data = null
@@ -636,6 +663,46 @@ export function createUsman(deps: Deps) {
     const saved = writePlan(deps.dataDir, planOf(f, { rows, removed }), by("you", why))
     if (!next) return row
     return saved.rows.find((r) => (next.id !== undefined ? r.id === next.id : next.event !== undefined ? r.event === next.event : r.start === next.start && r.title === next.title)) ?? next
+  }
+  /** Moves several blocks at once, as one change, and returns the first one as saved. */
+  function putAll(list: Move[]): Row {
+    const f = file()
+    let first: Row | null = null
+    const rows = f.rows.map((r) => {
+      const k = list.findIndex((p) => p.key === blockKey(r))
+      if (k < 0) return r
+      const next = checkRow(rowOf(r, list[k].patch))
+      if (k === 0) first = next
+      return next
+    })
+    const main = first as Row | null
+    if (!main) throw new Error("that block changed meanwhile; try again")
+    const saved = writePlan(deps.dataDir, planOf(f, { rows }), by("you"))
+    return saved.rows.find((r) => (main.id !== undefined ? r.id === main.id : main.event !== undefined ? r.event === main.event : r.start === main.start && r.title === main.title)) ?? main
+  }
+  /** The blocks that go along when the day is pushed from a time on: all but the fixed ones, which keep theirs. */
+  const following = (key: string, from: number): Row[] => plan().rows.filter((r) => blockKey(r) !== key && toMin(r.start) >= from && laneOf(r) !== "FIXED")
+  /** Each of them `shift` minutes later, or a reason why not. */
+  function pushed(rows: Row[], shift: number): Move[] {
+    return rows.map((r): Move => {
+      const start = toMin(r.start) + shift
+      const end = toMin(r.end) + shift
+      if (start < 0 || end > 1439) throw new Error(`${r.title} wouldn't fit in the day`)
+      return { key: blockKey(r), patch: { start: hm(start), end: hm(end), moved: r.event !== undefined || undefined } }
+    })
+  }
+  const along = (n: number): string => (n ? `, and ${n} after it` : "")
+  /** < and >: running late, or early. The focused block and everything after it. */
+  function pushRest(shift: number) {
+    const row = focused()
+    if (!row) return
+    const rest = following(blockKey(row), toMin(row.start))
+    change(() => {
+      const saved = putAll(pushed([row, ...rest], shift))
+      st.data = null
+      follow(blockKey(saved))
+      return `${row.title}${along(rest.length)}: ${Math.abs(shift)} minutes ${shift > 0 ? "later" : "earlier"}. Fixed blocks stay.`
+    })
   }
   /** Keeps the selection on a block wherever its new time puts it. */
   function follow(key: string) {
@@ -671,13 +738,15 @@ export function createUsman(deps: Deps) {
     if (!row) return
     const v = verdictsFor(st.day)[plan().rows.indexOf(row)]
     if (v?.state !== "done") return void change(() => markDone(row))
-    change(() => {
-      if (v.how !== "you") return notDone(row)
-      const is = mine(blockKey(row), row)
-      writeActual(deps.dataDir, { date: st.day, entries: written().filter((e) => !is(e)) }, by("you"))
-      return `Unmarked ${row.title}.`
-    })
+    change(() => takeBack(row, v))
     if (focused()?.missed) openWhy()
+  }
+  /** Your own mark goes; what usman worked out by itself is overruled. */
+  function takeBack(row: Row, v: Verdict): string {
+    if (v.how !== "you") return notDone(row)
+    const is = mine(blockKey(row), row)
+    writeActual(deps.dataDir, { date: st.day, entries: written().filter((e) => !is(e)) }, by("you"))
+    return `Unmarked ${row.title}.`
   }
   function notDone(row: Row): string {
     put(row, { missed: true, skipped: undefined, why: undefined })
@@ -747,14 +816,17 @@ export function createUsman(deps: Deps) {
   // ---------- the form: n new, e edit, l log ----------
   const TIMES = "↑↓ change  ←→ part  or type 45m, +15, now"
   /** n (or a double-click on an empty spot): a new block, in the next free half hour unless a time was clicked. */
-  function openNew(at: number | null = null, kind: Kind = "lever") {
+  function openNew(at: number | null = null, kind: Kind = "lever", until: number | null = null) {
     const now = deps.clock()
+    st.formCard = null
     const rows = plan().rows
     let from = at ?? (st.day === now.ymd ? Math.ceil(now.min / 5) * 5 : 9 * 60)
     if (at === null) for (const r of rows) if (toMin(r.start) < from + 30 && toMin(r.end) > from) from = toMin(r.end)
     from = Math.min(from, 1409)
     st.names = remembered().map((k) => k.title)
-    st.form = { what: "new", title: "New block", day: st.day, block: "", at: 0, error: "", fields: [textField("What", "", "→ takes the suggestion"), timeField("When", hm(from), hm(from + 30), true, TIMES), choiceField("Lane", LANES, kind, "←→ to change"), textField("Why", "", "optional")] }
+    st.form = { what: "new", title: "New block", day: st.day, block: "", at: 0, error: "", fields: [textField("What", "", "→ takes the suggestion"), timeField("When", hm(from), hm(until ?? from + 30), true, TIMES), choiceField("Lane", LANES, kind, "←→ to change"), textField("Why", "", "optional")] }
+    // A length marked out by hand stays, whatever the block's usual one is.
+    if (until !== null) st.form.fields[1].fresh = false
   }
   /** e, Enter or a double-click: the focused block's title, time and lane. */
   function openEdit(row: Row) {
@@ -861,7 +933,7 @@ export function createUsman(deps: Deps) {
       }
       const before = remembered().find((k) => k.title === title)
       const base = file()
-      const add = checkRow({ start: t.start, end: t.end, title, kind, lever: kind === "lever" ? before?.lever : undefined, card: before?.card, why })
+      const add = checkRow({ start: t.start, end: t.end, title, kind, lever: kind === "lever" ? before?.lever : undefined, card: st.formCard ?? before?.card, why })
       const had = base.rows.map((r) => r.id)
       const saved = writePlan(deps.dataDir, planOf(base, { rows: [...base.rows, add] }), by("you", why))
       const made = saved.rows.find((r) => r.title === title && r.start === t.start && !had.includes(r.id))
@@ -913,6 +985,331 @@ export function createUsman(deps: Deps) {
       what.text = r ? r.title : ""
     }
     return true
+  }
+
+  // ---------- dragging on the lanes ----------
+  /** What a press picked up; it becomes st.drag once the pointer moves. */
+  let held: Drag | null = null
+  /** Where a drag would land now: its quarter hours and its lane. */
+  function landing(d: Drag): { start: number; end: number; lane: LaneId } {
+    const v = st.lanesView
+    if (!v) return { start: d.start, end: d.end, lane: d.lane }
+    const row = v.top + Math.max(v.y, Math.min(d.y, v.bottom - 1)) - v.y
+    const by = (row - d.grab) * v.scale
+    // Zoomed in to 5 minutes a row, it lands on 5 minutes.
+    const grid = Math.min(SNAP, v.scale < 10 ? v.scale : SNAP)
+    const snap = (m: number) => Math.round(m / grid) * grid
+    if (d.what === "new") {
+      const start = Math.min(Math.min(row, d.grab) * v.scale, 1439 - grid)
+      return { start, end: Math.max(start + grid, Math.min(1439, (Math.max(row, d.grab) + 1) * v.scale)), lane: d.lane }
+    }
+    if (d.what === "end") return { start: d.start, end: by ? Math.max(d.start + 5, Math.min(1439, snap(d.end + by))) : d.end, lane: d.lane }
+    const length = d.end - d.start
+    const start = by ? Math.max(0, Math.min(1439 - length, snap(d.start + by))) : d.start
+    const over = v.lanes.find((k) => d.x >= k.x && d.x < k.x + k.w)
+    return { start, end: start + length, lane: over && over.id !== "ACTUAL" ? over.id : d.lane }
+  }
+  /** The blocks a drag takes along, and how far. */
+  function taken(d: Drag): { rows: Row[]; shift: number } {
+    if (!d.push || d.what === "new") return { rows: [], shift: 0 }
+    const to = landing(d)
+    return d.what === "end" ? { rows: following(d.key, d.end), shift: to.end - d.end } : { rows: following(d.key, d.start), shift: to.start - d.start }
+  }
+  const drag = createDrag({
+    threshold: 1,
+    cancelOnEscape: true,
+    onStart: () => {
+      st.drag = held
+      st.lastClick = { spot: "", at: 0 }
+    },
+    onMove: (s: DragSample) => {
+      const v = st.lanesView
+      if (!st.drag || !v) return
+      st.drag.x = s.x
+      st.drag.y = s.y
+      // At the edge the lanes scroll along.
+      if (s.y <= v.y - 1) scrollLanes(-1)
+      else if (s.y >= v.bottom) scrollLanes(1)
+    },
+    onEnd: (_s: DragSample, canceled: boolean) => {
+      const d = st.drag
+      if (d && !canceled) drop(d)
+      st.drag = null
+    },
+  })
+  /** The button is let go: the block moves there, or the form opens on the stretch marked out. */
+  function drop(d: Drag) {
+    const to = landing(d)
+    if (d.what === "new") {
+      openAt(() => openNew(to.start, KIND_OF[to.lane], to.end))
+      return
+    }
+    if (to.start === d.start && to.end === d.end && to.lane === d.lane) return
+    // The press that started a drag is not half of a double-click.
+    st.lastClick = { spot: "", at: 0 }
+    const row = plan().rows.find((r) => blockKey(r) === d.key)
+    if (!row) return say("Nothing changed: that block changed meanwhile; try again")
+    const time = to.start !== d.start || to.end !== d.end
+    change(() => {
+      const kind = to.lane !== d.lane ? KIND_OF[to.lane] : row.kind
+      const rest = taken(d)
+      const own: Move = { key: d.key, patch: { start: hm(to.start), end: hm(to.end), kind, moved: (row.event !== undefined && time) || row.moved } }
+      const saved = putAll([own, ...(rest.shift ? pushed(rest.rows, rest.shift) : [])])
+      st.data = null
+      follow(blockKey(saved))
+      return `${row.title}: ${hm(to.start)}-${hm(to.end)}${to.lane !== d.lane ? `, ${laneName(to.lane)} now` : ""}${along(rest.shift ? rest.rows.length : 0)}. u puts it back.`
+    })
+  }
+  const laneName = (id: LaneId): string => (LANES.find((c) => c.value === KIND_OF[id]) ?? LANES[0]).label
+
+  // ---------- the block menu: Space or a right-click ----------
+  const menuKeys = createListNavigation({ loop: true })
+  const menu = createPopup({
+    open: {
+      get: () => st.menu !== null,
+      set: (open: boolean) => {
+        if (!open) st.menu = null
+        return true
+      },
+    },
+    // Not modal: a click on one of its lines comes to keys() like any other.
+    modal: () => false,
+    closeOnOutsidePress: () => true,
+    keysFirst: (key: Key) => menuKey(key),
+    placement: () => ({ side: "bottom", align: "start" }),
+  })
+  /** What can be done to the focused block now, most used first. Each line is a key that works without the menu too. */
+  function openMenu(x: number, y: number) {
+    const row = focused()
+    if (!row) return say("No block here. Press n to add one.")
+    const items: MenuItem[] = []
+    const add = (key: string, label: string) => {
+      items.push({ key, label, run: () => void keys(charKey(key)) })
+    }
+    add("e", "Change it")
+    if (st.day <= deps.clock().ymd) {
+      const v = verdictsFor(st.day)[plan().rows.indexOf(row)]
+      add("d", v?.state === "done" ? "Not done after all" : "Done")
+      add("l", "Log what really happened")
+    }
+    add("x", row.skipped ? "Count it again" : "Skip: it couldn't happen")
+    add("w", "Write why")
+    add(">", "Push it and the rest 15 min later")
+    LANES.forEach((c, i) => {
+      if (c.value !== KIND_OF[laneOf(row)]) add(`${i + 1}`, `Put it in ${c.label}`)
+    })
+    if (row.card) add("o", "Open its task")
+    add("D", "Take it off the day")
+    st.menu = { title: truncate(row.title, 28), items, at: 0, x, y, rect: NOWHERE }
+  }
+  function runMenu(i: number) {
+    const m = st.menu
+    if (!m || !m.items[i]) return
+    st.menu = null
+    m.items[i].run()
+  }
+  /** Keys while the menu is open: all but Esc, which closes it. */
+  function menuKey(key: Key): boolean {
+    const m = st.menu
+    if (!m || key.name === "escape") return false
+    const ch = key.name === "char" ? key.text : ""
+    const to = menuKeys.moveIndex(m.items.length, m.at, key)
+    if (to !== null) m.at = to
+    else if (key.name === "enter") runMenu(m.at)
+    else if (ch === " " || ch === "q") st.menu = null
+    else runMenu(m.items.findIndex((it) => it.key === ch))
+    return true
+  }
+  function menuMouse(m: { action: string; button: string; x: number; y: number }): boolean {
+    const open = st.menu
+    if (!open) return false
+    const i = m.y - open.rect.y
+    const on = i >= 0 && i < open.items.length && m.x >= open.rect.x && m.x < open.rect.x + open.rect.columns
+    if (!on || (m.action === "move" && open.at === i)) return false
+    if (m.action === "move") open.at = i
+    else if (m.action === "press" && m.button === "left") runMenu(i)
+    else return false
+    return true
+  }
+  function drawMenu(frame: Frame, m: Menu) {
+    const columns = Math.max(m.title.length + 6, ...m.items.map((it) => it.label.length + 8))
+    const rows = m.items.length + 2
+    const at = menu.place({ x: m.x, y: m.y }, { columns, rows }, frame.rect).rect
+    m.rect = boxAt(frame, at, m.title)
+    m.items.forEach((it, i) => {
+      if (i >= m.rect.rows) return
+      const bg = i === m.at ? SEL_BG_DARK : BOX_BG
+      const y = m.rect.y + i
+      text(frame, m.rect.x, y, " ".repeat(m.rect.columns), { bg })
+      text(frame, m.rect.x, y, it.key, { fg: LAV, bg, bold: true })
+      text(frame, m.rect.x + 3, y, truncate(it.label, m.rect.columns - 3), { fg: it.key === "D" ? RED : TXT.primary, bg })
+    })
+    menu.register(frame, { id: "menu", owner: "menu", rect: at })
+  }
+
+  // ---------- habits, clicked in the side panel ----------
+  /** A habit's blocks on a day. */
+  const habitRows = (h: Habit, ymd: string): number[] => {
+    const out: number[] = []
+    const rows = loadPlan(deps.dataDir, ymd, st.cache.calendar.events).plan.rows
+    for (let i = 0; i < rows.length; i++) if (isHabit(h, rows[i])) out.push(i)
+    return out
+  }
+  /**
+   * A click on a habit's day: done, or not after all. It answers for that day's block, so the plan
+   * says the same; a day it wasn't planned (or that was logged by hand) goes in the habit's own log.
+   */
+  function toggleHabit(h: Habit, ymd: string) {
+    const today = deps.clock().ymd
+    const first = gameStart(data().streaks, today)
+    if (ymd < first) return say(`Your score starts on ${shortDate(first)}; days before it don't count.`)
+    const done = h.days.some((d) => d.date === ymd && d.result === "Done")
+    const planned = habitRows(h, ymd)
+    const before = readStreaks(deps.dataDir)
+    const mark = before.habits.find((x) => x.name === h.name)
+    if (!mark) return
+    if (planned.length && !mark.days.some((d) => d.date === ymd)) {
+      onDay(ymd, () => {
+        const rows = plan().rows
+        const verdicts = verdictsFor(ymd)
+        const i = planned.find((k) => (done ? verdicts[k]?.state === "done" : !rows[k].skipped)) ?? planned[0]
+        const row = rows[i]
+        change(() => (done ? takeBack(row, verdicts[i]) : markDone(row)))
+      })
+      return
+    }
+    try {
+      const habits = before.habits.map((x): Habit => {
+        if (x !== mark) return x
+        const days = x.days.filter((d) => d.date !== ymd)
+        if (!done) days.push({ date: ymd, result: "Done" })
+        else if (planned.length) days.push({ date: ymd, result: "No" })
+        days.sort((a, b) => (a.date < b.date ? -1 : 1))
+        return { name: x.name, card: x.card, days, skips: x.skips }
+      })
+      writeStreaks(deps.dataDir, { levers: before.levers, habits, excused: before.excused }, by("you"))
+      const what = `${h.name}, ${shortDate(ymd)}: ${done ? "not done" : "done"}.`
+      st.data = null
+      st.undo.push({ day: ymd, what, plan: newPlan(ymd), actual: [], after: "", log: { before, after: JSON.stringify(readStreaks(deps.dataDir)) }, files: [], apart: true })
+      say(`${what} u undoes it.`)
+    } catch (err) {
+      say(`Nothing changed: ${(err as Error).message}`)
+    }
+  }
+  /** A click on a habit's name. */
+  function openHabit(h: Habit, x: number, y: number) {
+    const now = deps.clock()
+    const items: MenuItem[] = []
+    const done = h.days.some((d) => d.date === now.ymd && d.result === "Done")
+    items.push({ key: "d", label: done ? "Not done today after all" : "Done today", run: () => toggleHabit(h, now.ymd) })
+    items.push({ key: "n", label: "Plan it today", run: () => planHabit(h) })
+    const next = everyBlock(deps.dataDir, now.ymd, now.ymd, st.cache.calendar.events).find((b) => isHabit(h, b.row) && (b.day > now.ymd || (b.day === now.ymd && toMin(b.row.start) > now.min)))
+    if (next) items.push({ key: "g", label: `Go to the next one: ${next.day === now.ymd ? "today" : shortDate(next.day)} ${next.row.start}`, run: () => goBlock(next.day, blockKey(next.row)) })
+    items.push({ key: "/", label: "Every time it was planned", run: () => openFind(h.name) })
+    st.menu = { title: truncate(h.name, 28), items, at: 0, x, y, rect: NOWHERE }
+  }
+  /** The new-block form for a habit, as long as it usually is. */
+  function planHabit(h: Habit) {
+    const today = deps.clock().ymd
+    if (st.day !== today) goto(today)
+    openAt(() => openNew(null, "habit"))
+    const f = st.form as Form | null
+    if (!f) return
+    const usual = remembered().find((k) => nameOf(k.title) === nameOf(h.name))
+    f.fields[0].text = usual ? usual.title : h.name
+    f.fields[0].fresh = false
+    f.at = 1
+    if (usual && usual.minutes >= 5) {
+      st.formSpan = [st.formSpan[0], hm(Math.min(1439, toMin(st.formSpan[0]) + usual.minutes))]
+      setTime(f.fields[1], st.formSpan[0], st.formSpan[1])
+    }
+  }
+  /** Shows a day with one of its blocks selected. */
+  function goBlock(day: string, block: string) {
+    st.big = false
+    if (st.day !== day) goto(day)
+    st.scrollMin = null
+    follow(block)
+  }
+
+  // ---------- /: find a block on any day ----------
+  const findKeys = createListNavigation({ page: () => Math.max(1, (st.find?.rect.rows ?? 10) - 1) })
+  function openFind(query = "") {
+    const f: Finder = { query, lines: [], blocks: [], filter: createFilter(), at: 0, top: 0, rect: NOWHERE }
+    for (const { day, row } of everyBlock(deps.dataDir, st.day, deps.clock().ymd, st.cache.calendar.events)) {
+      f.lines.push(`${`${dayName(day)} ${shortDate(day)}`.padEnd(11)}${row.start}  ${row.title}`)
+      f.blocks.push({ day, block: blockKey(row) })
+    }
+    st.find = f
+  }
+  function goFind(i: number) {
+    const f = st.find
+    if (!f || i < 0 || i >= f.filter.count) return
+    const to = f.blocks[f.filter.at(i)]
+    st.find = null
+    goBlock(to.day, to.block)
+  }
+  function findKey(key: Key): boolean {
+    const f = st.find
+    if (!f) return false
+    if (key.name === "escape") {
+      st.find = null
+      return true
+    }
+    if (key.name === "enter") {
+      goFind(f.at)
+      return true
+    }
+    const was = f.query
+    if (key.name === "backspace") f.query = key.alt || key.ctrl ? "" : f.query.slice(0, -1)
+    else if (key.name === "char" && key.ctrl && key.text === "u") f.query = ""
+    else if ((key.name === "char" && !key.ctrl && !key.alt) || key.name === "paste") f.query += key.text.replace(/[\r\n]+/g, " ")
+    else {
+      const to = findKeys.moveIndex(f.filter.count, f.at, key)
+      if (to !== null) f.at = to
+    }
+    if (f.query !== was) {
+      f.at = 0
+      f.top = 0
+    }
+    return true
+  }
+  function findMouse(m: { action: string; button: string; x: number; y: number }): boolean {
+    const f = st.find
+    if (!f) return false
+    if (m.action === "scroll-up" || m.action === "scroll-down") {
+      f.at = Math.max(0, Math.min(f.filter.count - 1, f.at + (m.action === "scroll-up" ? -1 : 1)))
+      return true
+    }
+    if (m.action !== "press" || m.button !== "left") return false
+    const i = m.y - f.rect.y
+    if (i >= 0 && i < f.rect.rows && m.x >= f.rect.x && m.x < f.rect.x + f.rect.columns) goFind(f.top + i)
+    return true
+  }
+  function drawFind(frame: Frame, f: Finder) {
+    f.filter.update(f.lines, f.query)
+    if (!f.filter.done) frame.animate()
+    const r = box(frame, 74, Math.min(22, frame.rect.rows - 4), "Find a block")
+    const bg = BOX_BG
+    const x = text(frame, r.x, r.y, "/ ", { fg: LAV, bg, bold: true })
+    const count = `${f.filter.count}`
+    const room = r.columns - 4 - count.length
+    const end = text(frame, x, r.y, f.query.length > room ? "…" + f.query.slice(1 - room) : f.query, { fg: TXT.primary, bg, bold: true })
+    text(frame, end, r.y, "▏", { fg: SEL_MARK_DARK, bg })
+    text(frame, r.x + r.columns - count.length, r.y, count, { fg: TXT.faint, bg })
+    f.rect = { x: r.x, y: r.y + 2, columns: r.columns, rows: r.rows - 2 }
+    if (!f.filter.count) text(frame, r.x, f.rect.y, "No block with that name or date.", { fg: TXT.secondary, bg })
+    f.at = Math.max(0, Math.min(f.at, f.filter.count - 1))
+    f.top = scrollIntoView(f.top, f.at, f.rect.rows, f.filter.count)
+    for (let k = 0; k < f.rect.rows && f.top + k < f.filter.count; k++) {
+      const line = f.filter.at(f.top + k)
+      const on = f.top + k === f.at
+      const rowBg = on ? SEL_BG_DARK : bg
+      const y = f.rect.y + k
+      text(frame, r.x, y, " ".repeat(r.columns), { bg: rowBg })
+      const past = f.blocks[line].day < deps.clock().ymd
+      drawMatches(frame, r.x, y, truncate(f.lines[line], r.columns), f.query, { fg: past && !on ? TXT.secondary : TXT.primary, bg: rowBg }, undefined, { fg: ASK, bg: rowBg, bold: true })
+    }
   }
 
   // ---------- c: the blocks nobody answered for ----------
@@ -999,12 +1396,17 @@ export function createUsman(deps: Deps) {
       return
     }
     const gridRows = r.rows - 1
-    const g = layDay(rows, gridRows)
+    // What was recorded that day gets a thin strip on the right, when there is any.
+    const traces = tracesOn(st.day)
+    const whole = r
+    if (traces.length) r = { x: r.x, y: r.y, columns: r.columns - STRIP, rows: r.rows }
+    const g = layDay(rows, gridRows, st.cache.layout.zoom)
     const pos = posOf(rows, now)
     const sel = selected(rows, pos)
     const verdicts = verdictsFor(st.day)
     const GUT = 6
     const laneX0 = r.x + GUT
+    const moving = st.drag ? [st.drag.key, ...taken(st.drag).rows.map(blockKey)] : []
     // Lane widths follow what each lane needs to show its titles whole, within what fits.
     const n = g.lanes.length
     const room = r.columns - GUT - (n - 1)
@@ -1073,7 +1475,9 @@ export function createUsman(deps: Deps) {
       const isCur = b.i === pos.current
       const isSel = b.i === sel
       const isPast = over(row, now) && !isCur
-      const bg: Color | undefined = isCur ? CUR_BG : isSel ? selBg : undefined
+      // Picked up: it fades where it was while its outline follows the pointer.
+      const away = moving.length > 0 && moving.includes(blockKey(row))
+      const bg: Color | undefined = away ? undefined : isCur ? CUR_BG : isSel ? selBg : undefined
       // Past blocks keep their own colors, only a touch lighter; the ✓ says whether they happened.
       const st0 = rowStyle(row, false, undefined)
       const edge = { fg: (isPast ? TXT.secondary : st0.fg) as Color }
@@ -1083,7 +1487,7 @@ export function createUsman(deps: Deps) {
         const y0 = yOf(b.y0 + 1)
         const body = { x: x + 1, y: y0, columns: laneW - 1, rows: bodyRows }
         // In the actual view the plan keeps its colors, a little lighter; what happened is a solid bar over them.
-        const ramp = isCur && !overlay ? RAMP.red : row.kind === "lever" ? RAMP.lever : row.cal ? (ramps.get(row.cal) ?? RAMP.block) : RAMP.block
+        const ramp = away ? RAMP.dim : isCur && !overlay ? RAMP.red : row.kind === "lever" ? RAMP.lever : row.cal ? (ramps.get(row.cal) ?? RAMP.block) : RAMP.block
         const dens = (isCur ? 0.95 : isPast ? 0.8 : 0.9) * (overlay ? 0.75 : 1)
         // Blank the body first so the hour rules don't show through.
         for (let yy = 0; yy < bodyRows; yy++) if (visible(y0 + yy)) text(frame, x, y0 + yy, " ".repeat(laneW), 0)
@@ -1091,7 +1495,7 @@ export function createUsman(deps: Deps) {
         for (let yy = 0; yy < bodyRows; yy++) {
           const y = y0 + yy
           if (!visible(y)) continue
-          st.hits.push({ x0: x, x1: x + laneW, y, i: b.i })
+          st.hits.push({ x0: x, x1: x + laneW, y, i: b.i, last: yy === bodyRows - 1 })
           // The focused block's edge is a bright bar, so it stands out on any background.
           if (isSel) text(frame, x, y, yy === bodyRows - 1 ? "╹" : "┃", { fg: selMark, bold: true })
           else text(frame, x, y, yy === bodyRows - 1 ? "╵" : "│", edge)
@@ -1100,7 +1504,7 @@ export function createUsman(deps: Deps) {
       }
       const y = yOf(b.y0)
       if (!visible(y)) continue
-      st.hits.push({ x0: x, x1: x + laneW, y, i: b.i })
+      st.hits.push({ x0: x, x1: x + laneW, y, i: b.i, last: false })
       text(frame, x, y, " ".repeat(laneW), bg ? { bg } : 0)
       let cx = x
       cx = text(frame, cx, y, row.start + " ", { fg: isPast && !isSel ? TXT.secondary : isCur || isSel ? TXT.primary : TXT.secondary, bg, bold: isSel })
@@ -1109,9 +1513,21 @@ export function createUsman(deps: Deps) {
       const m = markOf(row, verdicts[b.i])
       // In a tight lane the sign's own space goes to the title.
       if (m) cx = text(frame, cx, y, m.sign + (row.title.length + 2 <= x + laneW - cx || laneW > 20 ? " " : ""), { fg: m.fg, bg, bold: true })
-      text(frame, cx, y, truncate(row.title, Math.max(1, x + laneW - cx)), row.skipped ? { fg: TXT.faint, bg } : tst)
+      text(frame, cx, y, truncate(row.title, Math.max(1, x + laneW - cx)), row.skipped || away ? { fg: TXT.faint, bg } : tst)
+      if (row.title.length > x + laneW - cx) spot({ x, y, columns: laneW, rows: 1 }, `${row.title}\n${row.start}-${row.end}`)
       mark(x, y, laneW)
     }
+
+    if (traces.length)
+      for (let y = gy; y < gy + gridRows; y++) {
+        const from = g.from + (y - gy + top) * g.scale
+        if (from >= 1440) break
+        const x = whole.x + whole.columns - STRIP
+        const s = stripRow(traces, st.day, from, from + g.scale)
+        drawStripRow(frame, x, y, s)
+        const t = s.trace
+        if (t) spot({ x, y, columns: STRIP, rows: 1 }, `${s.tip}\nClick to look into it.`, () => lookAt(t))
+      }
 
     if (overlay) drawActual(frame, real, g, xs, widths, yOf, visible, mark)
 
@@ -1126,10 +1542,36 @@ export function createUsman(deps: Deps) {
         }
       }
     }
+    if (st.drag) drawGhost(frame, st.drag, g, xs, widths, yOf, visible)
     if (g.height > gridRows) {
       if (top > 0) text(frame, r.x + r.columns - 1, gy, "↑", S.faint)
       if (top + gridRows < g.height) text(frame, r.x + r.columns - 1, gy + gridRows - 1, "↓", S.faint)
     }
+  }
+
+  /** The block being dragged, where it would land, with its new times, and the ones it takes along. */
+  function drawGhost(frame: Frame, d: Drag, g: DayGrid, xs: number[], widths: number[], yOf: (row: number) => number, visible: (y: number) => boolean) {
+    const outline = (id: LaneId, start: number, end: number, title: string, main: boolean) => {
+      const lane = g.lanes.indexOf(id)
+      if (lane < 0) return
+      const bg = main ? SEL_BG_DARK : BOX_BG
+      const y0 = yOf(rowAt(g, start))
+      const y1 = Math.max(y0, yOf(Math.ceil((end - g.from) / g.scale) - 1))
+      for (let y = y0; y <= y1; y++) {
+        if (!visible(y)) continue
+        text(frame, xs[lane], y, " ".repeat(widths[lane]), { bg })
+        text(frame, xs[lane], y, "┃", { fg: LAV, bg, bold: main })
+      }
+      const times = main ? `${hm(start)}-${hm(end)}` : hm(start)
+      if (visible(y0)) text(frame, xs[lane] + 1, y0, truncate(`${times} ${title}`, widths[lane] - 1), { fg: main ? SEL_MARK_DARK : TXT.secondary, bg, bold: main })
+    }
+    const rest = taken(d)
+    for (const r of rest.rows) {
+      const start = Math.max(0, Math.min(1438, toMin(r.start) + rest.shift))
+      outline(laneOf(r), start, Math.max(start + 1, Math.min(1439, toMin(r.end) + rest.shift)), r.title, false)
+    }
+    const to = landing(d)
+    outline(to.lane, to.start, to.end, d.title || "New block", true)
   }
 
   /** Each stretch of what happened, with the lane of the planned block it overlaps most (else the last). */
@@ -1236,7 +1678,7 @@ export function createUsman(deps: Deps) {
       const isSel = l.i === sel
       const bg: Color | undefined = isCur ? CUR_BG : isSel ? selBg : undefined
       const isPast = over(row, now) && !isCur
-      st.hits.push({ x0: r.x, x1: r.x + r.columns, y, i: l.i })
+      st.hits.push({ x0: r.x, x1: r.x + r.columns, y, i: l.i, last: false })
       if (bg) text(frame, r.x, y, " ".repeat(r.columns), { bg })
       if (isSel) text(frame, r.x, y, "▌", { fg: selMark, bg })
       text(frame, r.x + 1, y, `${row.start}-${row.end}`, { fg: isPast && !isSel ? TXT.faint : isSel ? TXT.primary : TXT.secondary, bg, bold: isSel })
@@ -1273,33 +1715,52 @@ export function createUsman(deps: Deps) {
    * The compounding curve. Year view: a year of full days (1.01^t, 37.8x) against a year of missed
    * ones (0.99^t), with the real p riding near 1.00 at the start: progress that looks like nothing
    * for months. Log view: the same year where steady 1% is a straight line. Month view: the first 30 days.
+   * The wheel zooms any of them and a drag moves along it; the dotted blue line is where your last two weeks lead.
    */
   function chart(frame: Frame, r: Rect, now: Wall): number {
     const pts = compound(streaks(), now.ymd)
     const view = CHART_VIEWS[st.chart % CHART_VIEWS.length]
     const head = text(frame, r.x, r.y, "COMPOUNDING", S.section)
-    text(frame, head + 2, r.y, view === "sofar" ? "so far" : view === "month" ? "first 30 days" : view === "log" ? "1 year, log" : "1 year", S.faint)
+    const zoomed = st.span !== null
+    const lastT = pts.length ? pts[pts.length - 1].t : 0
+    // So far: only the days you've played, on a scale where one day shows.
+    const whole = view === "sofar" ? Math.max(lastT, 14) : view === "month" ? Math.max(lastT, 30) : 365
+    const T0 = st.span ? st.span.from : 0
+    const T = st.span ? st.span.days : whole
+    const T1 = T0 + T
+    const name = zoomed ? `${Math.round(T)} days${view === "log" ? ", log" : ""}` : view === "sofar" ? "so far" : view === "month" ? "first 30 days" : view === "log" ? "1 year, log" : "1 year"
+    const nameEnd = text(frame, head + 2, r.y, name, S.faint)
+    spot({ x: r.x, y: r.y, columns: head - r.x, rows: 1 }, st.big ? "Back to the plan (G)" : "Make it big (G)", () => keys(charKey("G")))
+    spot({ x: head + 1, y: r.y, columns: nameEnd - head, rows: 1 }, zoomed ? "Zoom back out (0)" : "Another scale (g)", () => {
+      if (st.span) st.span = null
+      else keys(charKey("g"))
+    })
     text(frame, r.x + r.columns - 3, r.y, "g", S.key)
     const plotRows = Math.max(3, r.rows - 4)
     const GUT = 6
     const plot = { x: r.x + GUT, y: r.y + 1, columns: r.columns - GUT, rows: plotRows }
-    const lastT = pts.length ? pts[pts.length - 1].t : 0
-    // So far: only the days you've played, on a scale where one day shows.
-    const T = view === "sofar" ? Math.max(lastT, 14) : view === "month" ? Math.max(lastT, 30) : 365
-    const ps = pts.map((q) => q.p)
-    const pad = Math.max(0.01, (Math.max(1, ...ps) - Math.min(1, ...ps)) * 0.25)
-    const hi = view === "sofar" ? Math.max(1, ...ps) + pad : Math.max(ideal(T), ...ps)
-    const lo = view === "sofar" ? Math.min(1, ...ps) - pad : view === "month" ? Math.min(0.95, ...pts.map((q) => q.p)) : view === "log" ? 0.99 ** T : 0
+    st.plot = { rect: plot, from: T0, days: T, last: lastT }
+    // The days in view set the scale; there's always at least the start's 1.00.
+    const ps = pts.filter((q) => q.t >= T0 - 1 && q.t <= T1 + 1).map((q) => q.p)
+    if (!ps.length) ps.push(lastT ? pts[pts.length - 1].p : 1)
+    const rate = pace(pts, now.ymd)
+    const p1 = pts.length ? pts[pts.length - 1].p : 1
+    const paced = (t: number) => p1 * (rate ?? 1) ** (t - lastT)
+    if (view === "sofar" && !zoomed) ps.push(1)
+    const pad = Math.max(0.01, (Math.max(...ps) - Math.min(...ps)) * 0.25)
+    const hi = view === "sofar" ? Math.max(...ps) + pad : Math.max(ideal(T1), ...ps)
+    const lo = view === "sofar" ? Math.min(...ps) - pad : zoomed ? Math.min(ideal(T0), ...ps) * 0.98 : view === "month" ? Math.min(0.95, ...pts.map((q) => q.p)) : view === "log" ? 0.99 ** T : 0
     const f = (v: number) => (view === "log" ? Math.log(v) : v)
     const dots = makeDots(plot.columns, plot.rows)
     const W = dots.w - 1
     const H = dots.h - 1
     const py = (v: number) => H - ((f(v) - f(lo)) / (f(hi) - f(lo))) * H
-    const px = (t: number) => (t / T) * W
+    const px = (t: number) => ((t - T0) / T) * W
+    const tAt = (x: number) => T0 + (x / W) * T
     const AREA = [0x2c3070, 0x4750b0, 0x6670d6, 0x8a94f5]
     // Area under "every day full": dense just under the curve, thinning toward the axis.
     for (let x = 0; view !== "sofar" && x <= W; x++) {
-      const top = py(ideal((x / W) * T))
+      const top = py(ideal(tAt(x)))
       for (let y = Math.max(0, Math.ceil(top)); y <= H; y++) {
         const near = 1 - (y - top) / Math.max(6, H - top + 1)
         const v = 0.12 + 0.78 * near * near
@@ -1311,22 +1772,32 @@ export function createUsman(deps: Deps) {
       for (let i = 0; i <= n; i++) putDot(dots, x0 + ((x1 - x0) * i) / n, y0 + ((y1 - y0) * i) / n, c, prio)
     }
     // The curve itself, solid.
-    for (let x = 1; x <= W; x++) line(x - 1, py(ideal(((x - 1) / W) * T)), x, py(ideal((x / W) * T)), 0xc9ceff, 2)
+    for (let x = 1; x <= W; x++) line(x - 1, py(ideal(tAt(x - 1))), x, py(ideal(tAt(x))), 0xc9ceff, 2)
     // "Every day missed" on the log view.
-    if (view === "log") for (let x = 0; x <= W; x += 2) putDot(dots, x, py(0.99 ** ((x / W) * T)), 0xa52e47, 1)
+    if (view === "log") for (let x = 0; x <= W; x += 2) putDot(dots, x, py(0.99 ** tAt(x)), 0xa52e47, 1)
     // 1.00 baseline, every third dot.
     if (py(1) >= 0 && py(1) <= H) for (let x = 0; x <= W; x += 3) putDot(dots, x, py(1), 0x5d5a80, 1)
     // So far: the days fill in under your own curve.
     if (view === "sofar")
       for (let x = 0; x <= Math.min(W, px(lastT)); x++) {
-        const t = Math.max(0, Math.min(pts.length - 1, Math.ceil((x / W) * T) - 1))
+        const t = Math.max(0, Math.min(pts.length - 1, Math.ceil(tAt(x)) - 1))
         const top = py(pts[t] ? pts[t].p : 1)
         for (let y = Math.max(0, Math.ceil(top)); y <= H; y++) if (0.7 * (1 - (y - top) / Math.max(6, H - top + 1)) > bayer(plot.x * 2 + x, plot.y * 4 + y)) putDot(dots, x, y, AREA[2], 0)
       }
+    // Where the last two weeks lead, if they go on.
+    if (rate !== null) for (let x = Math.max(0, Math.ceil(px(lastT)) + 3); x <= W; x += 3) putDot(dots, x, py(paced(tAt(x))), 0x4fb3ff, 2)
+    // The day under the pointer.
+    const at = pointedDay(plot)
+    if (at !== null) for (let y = 0; y <= H; y += 2) putDot(dots, px(at), y, 0xe9e7ff, 4)
     // The real curve in red, each day a 2x2 mark.
     let prev: [number, number] = [px(0), py(1)]
+    // Zoomed in, only the days in view, so nothing is drawn far off the plot.
     for (const q of pts) {
       const cur: [number, number] = [px(q.t), py(q.p)]
+      if (q.t < T0 - 1 || q.t > T1 + 1) {
+        prev = cur
+        continue
+      }
       line(prev[0], prev[1], cur[0], cur[1], 0xff4d5e, 3)
       for (const [dx, dy] of [[0, 0], [1, 0], [0, -1], [1, -1]]) putDot(dots, cur[0] + dx, cur[1] + dy, q.missed ? 0xff8a95 : 0xff4d5e, 3)
       prev = cur
@@ -1338,32 +1809,182 @@ export function createUsman(deps: Deps) {
     text(frame, r.x, plot.y + plot.rows - 1, lbl(lo).padStart(5), S.faint)
     const oneY = plot.y + Math.floor(py(1) / 4)
     if (oneY > plot.y && oneY < plot.y + plot.rows - 1) text(frame, r.x, oneY, " 1.00", S.secondary)
-    const endLabel = view === "sofar" ? "" : view === "month" ? "every day full" : `1%/day → ${ideal(T).toFixed(1)}×`
+    const endLabel = view === "sofar" ? "" : view === "month" && !zoomed ? "every day full" : `1%/day → ${ideal(T1).toFixed(ideal(T1) < 10 ? 2 : 1)}×`
     text(frame, plot.x + plot.columns - endLabel.length, plot.y, endLabel, S.secondary)
     const axisY = plot.y + plot.rows
     const start = gameStart(streaks(), now.ymd)
-    const endDate = addDays(start, T - 1)
-    text(frame, plot.x, axisY, shortDate(start), S.faint)
+    const dateOf = (t: number) => addDays(start, Math.max(0, Math.round(t) - 1))
+    const endDate = dateOf(T1)
+    text(frame, plot.x, axisY, shortDate(T0 ? dateOf(T0) : start), S.faint)
     const endTxt = view === "month" || view === "sofar" ? shortDate(endDate) : `${shortDate(endDate)} '${endDate.slice(2, 4)}`
     text(frame, plot.x + plot.columns - endTxt.length, axisY, endTxt, S.faint)
-    // Summary.
+    // Summary, or the day under the pointer.
+    if (at !== null) {
+      const day = pts.find((q) => q.t === at)
+      const date = `${dayName(dateOf(at))} ${shortDate(dateOf(at))}`
+      if (day) {
+        const x = text(frame, r.x, axisY + 1, `${date}  p ${day.p.toFixed(4)}`, S.red)
+        text(frame, x + 2, axisY + 1, day.missed ? "missed" : `${Math.round(day.s * 100)}% of the day`, S.secondary)
+        text(frame, r.x, axisY + 2, truncate("Click to go to that day.", r.columns), S.faint)
+      } else {
+        text(frame, r.x, axisY + 1, truncate(rate === null ? date : `${date}  ${times(paced(at))} at your pace`, r.columns), { fg: GUESS, bold: true })
+        text(frame, r.x, axisY + 2, truncate(`${times(ideal(at - lastT) * p1)} if every day from now is full`, r.columns), S.secondary)
+      }
+      return axisY + 3 - r.y
+    }
     const p = pts.length ? pts[pts.length - 1].p : 1
     const pct = (p - 1) * 100
     let x = text(frame, r.x, axisY + 1, "p ", S.faint)
     x = text(frame, x, axisY + 1, p.toFixed(4), S.red)
     text(frame, x + 2, axisY + 1, `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}% since ${shortDate(start)}`, S.secondary)
-    text(frame, r.x, axisY + 2, truncate(curveNote(pts), r.columns), S.faint)
+    text(frame, r.x, axisY + 2, truncate(rate !== null && view !== "sofar" ? `At your pace: ${times(paced(T1))} by ${endTxt}.` : curveNote(pts), r.columns), S.faint)
     return axisY + 3 - r.y
   }
 
+  const times = (v: number) => (v >= 10 ? `${v.toFixed(1)}×` : `${v.toFixed(2)}×`)
+  /** The day of the curve under the pointer, 1 for the first; null when it's elsewhere. */
+  function pointedDay(plot: Rect): number | null {
+    const at = st.pointer
+    const v = st.plot
+    if (!at || !v || st.form || st.menu || st.find || st.help || !within(plot, at.x, at.y)) return null
+    return Math.max(1, Math.round(v.from + ((at.x - plot.x + 0.5) / plot.columns) * v.days))
+  }
+  /**
+   * Shows more or fewer days. Zooming goes around the pointer over days you've lived. Over the
+   * empty time ahead it goes back toward your start, or, after a drag, stays where you put it.
+   */
+  function zoomCurve(by: number, share: number) {
+    const v = st.plot
+    if (!v) return
+    const days = Math.max(5, Math.min(730, v.days * by))
+    const held = st.span !== null && st.span.held
+    // Everything lived fits: show it from the first day.
+    if (!held && days >= v.last * 1.15) {
+      st.span = { from: 0, days, held }
+      return
+    }
+    const now = Math.max(0, Math.min(1, (v.last - v.from) / v.days))
+    const at = held ? share : Math.min(share, now)
+    st.span = { from: Math.max(0, v.from + at * (v.days - days)), days, held }
+  }
+  /** A drag moves the curve along; a plain click goes to that day. */
+  let panFrom = 0
+  let panned = false
+  const pan = createDrag({
+    cancelOnEscape: true,
+    onStart: () => {
+      panFrom = st.plot ? st.plot.from : 0
+      panned = false
+    },
+    onMove: (s: DragSample) => {
+      const v = st.plot
+      if (!v || (!s.dx && !panned)) return
+      panned = true
+      st.pointer = { x: s.x, y: s.y }
+      st.span = { from: Math.max(0, Math.min(3650, panFrom - (s.dx / v.rect.columns) * v.days)), days: v.days, held: true }
+    },
+    onEnd: (_s: DragSample, canceled: boolean) => {
+      const v = st.plot
+      const at = v ? pointedDay(v.rect) : null
+      if (canceled || panned || !v || at === null || at > v.last) return
+      goto(addDays(gameStart(streaks(), deps.clock().ymd), at - 1))
+      st.scrollMin = null
+    },
+  })
+
+  // ---------- edges to drag ----------
+  const keepSizes = () => persist()
+  /** The line between the plan and the side panel. */
+  const sideEdge = createResize({
+    edge: "e",
+    rect: () => st.parts.main,
+    min: () => ({ columns: 50, rows: 1 }),
+    max: () => ({ columns: (screen ? screen.rect.columns : 140) - 38, rows: 999 }),
+    cancelOnEscape: true,
+    onChange: (next: Rect) => {
+      if (screen) st.cache.layout.side = screen.rect.columns - next.columns - next.x - 3
+    },
+    onCommit: keepSizes,
+  })
+  /** The line under the curve. */
+  const chartEdge = createResize({
+    edge: "s",
+    rect: () => st.parts.chart,
+    min: () => ({ columns: 1, rows: 8 }),
+    cancelOnEscape: true,
+    onChange: (next: Rect) => {
+      st.cache.layout.chart = next.rows
+    },
+    onCommit: keepSizes,
+  })
+  /** The line over the strip on a narrow screen. */
+  const stripEdge = createResize({
+    edge: "n",
+    rect: () => st.parts.strip,
+    min: () => ({ columns: 1, rows: 8 }),
+    max: () => ({ columns: 999, rows: Math.max(8, (screen ? screen.rect.rows : 30) - 16) }),
+    cancelOnEscape: true,
+    onChange: (next: Rect) => {
+      st.cache.layout.strip = next.rows
+    },
+    onCommit: keepSizes,
+  })
+  /** The edge at a cell: "side", "chart", "strip", or "" for none. */
+  function edgeAt(x: number, y: number): "side" | "chart" | "strip" | "" {
+    const { main, chart, strip } = st.parts
+    if (main.columns && y >= main.y && y < main.y + main.rows && x >= main.x + main.columns && x <= main.x + main.columns + 1) return "side"
+    if (chart.columns && y === chart.y + chart.rows && x >= chart.x && x < chart.x + chart.columns) return "chart"
+    if (strip.columns && y === strip.y - 1 && x >= strip.x && x < strip.x + strip.columns) return "strip"
+    return ""
+  }
+  function grabEdge(edge: "side" | "chart" | "strip", key: Key, again: boolean) {
+    if (again) {
+      // Two clicks: back to automatic.
+      st.cache.layout[edge] = null
+      return keepSizes()
+    }
+    if (!screen) return
+    if (edge === "side") sideEdge.mouse(key, screen)
+    else if (edge === "chart") chartEdge.mouse(key, screen)
+    else stripEdge.mouse(key, screen)
+  }
+
+  // ---------- what's under the pointer ----------
+  function spot(r: Rect, tip: string, press: (() => void) | null = null) {
+    st.spots.push({ x: r.x, y: r.y, columns: r.columns, rows: r.rows, tip, press })
+  }
+  const spotAt = (x: number, y: number): Spot | null => st.spots.find((s) => x >= s.x && x < s.x + s.columns && y >= s.y && y < s.y + s.rows) ?? null
+  /** The pointer moved: true when something on screen changes with it. */
+  function hover(x: number, y: number): boolean {
+    const was = st.pointer
+    st.pointer = { x, y }
+    if (st.plot && (within(st.plot.rect, x, y) || (was && within(st.plot.rect, was.x, was.y)))) return !was || was.x !== x || !within(st.plot.rect, x, y) || !within(st.plot.rect, was.x, was.y)
+    if (edgeAt(x, y) !== (was ? edgeAt(was.x, was.y) : "")) return true
+    return spotAt(x, y) !== (was ? spotAt(was.x, was.y) : null)
+  }
+  function drawTip(frame: Frame) {
+    const at = st.pointer
+    const s = at ? spotAt(at.x, at.y) : null
+    if (!at || !s || !s.tip) return
+    const lines = s.tip.split("\n")
+    const columns = Math.min(frame.rect.columns, Math.max(...lines.map((l) => l.length)) + 2)
+    const r = positionRect({ x: at.x, y: at.y }, { columns, rows: lines.length }, frame.rect, { side: "top", sideOffset: 0 }).rect
+    lines.forEach((l, i) => {
+      if (i >= r.rows) return
+      text(frame, r.x, r.y + i, " ".repeat(r.columns), { bg: SEL_BG_DARK })
+      text(frame, r.x + 1, r.y + i, truncate(l, r.columns - 2), { fg: i ? TXT.secondary : SEL_MARK_DARK, bg: SEL_BG_DARK, bold: i === 0 })
+    })
+  }
+
   function heatmap(frame: Frame, r: Rect, now: Wall): number {
-    const weeks = Math.max(1, Math.min(8, Math.floor((r.columns - 5) / 2)))
+    // Eight weeks, or as many as a wider panel holds beside the day's list.
+    const weeks = Math.max(1, Math.min(8, Math.floor((r.columns - 5) / 2)), Math.min(52, Math.floor((r.columns - 29) / 2)))
     text(frame, r.x, r.y, "LEVERS", S.section)
     text(frame, r.x + 7, r.y, `last ${weeks} weeks`, S.faint)
     const today = now.ymd
     const start = addDays(today, -weekday(today) - 7 * (weeks - 1))
-    const by: Record<string, number> = {}
-    for (const d of leverDays()) by[d.date] = d.score
+    const by: Record<string, LeverDay> = {}
+    for (const d of leverDays()) by[d.date] = d
     const labels = ["Mon", "", "Wed", "", "Fri", "", "Sun"]
     for (let d = 0; d < 7; d++) {
       text(frame, r.x, r.y + 1 + d, labels[d], S.faint)
@@ -1371,9 +1992,14 @@ export function createUsman(deps: Deps) {
         const date = addDays(start, w * 7 + d)
         if (date > today) continue
         const x = r.x + 4 + w * 2
-        const score = by[date]
-        if (score === undefined) text(frame, x, r.y + 1 + d, "·", S.hourRule)
-        else text(frame, x, r.y + 1 + d, "■", { fg: heatColor(score), bold: date === st.day })
+        const day = by[date]
+        const items = day ? day.items.slice(0, 8).map((it) => `${it.result === "Done" ? "■" : it.result === "Partly" ? "◧" : "□"} ${it.name}`) : []
+        spot({ x, y: r.y + 1 + d, columns: 2, rows: 1 }, [`${dayName(date)} ${shortDate(date)}: ${day ? `${Math.round(day.score * 100)}%` : "no levers"}`, ...items].join("\n"), () => {
+          goto(date)
+          st.scrollMin = null
+        })
+        if (!day) text(frame, x, r.y + 1 + d, "·", S.hourRule)
+        else text(frame, x, r.y + 1 + d, "■", { fg: heatColor(day.score), bold: date === st.day })
       }
     }
     // Beside the grid: the latest logged day.
@@ -1403,7 +2029,7 @@ export function createUsman(deps: Deps) {
   function habits(frame: Frame, r: Rect, now: Wall): number {
     const NAME = 13
     const STAT = 9
-    const days = Math.max(7, Math.min(28, Math.floor((r.columns - NAME - STAT - 1) / 2)))
+    const days = Math.max(7, Math.min(90, Math.floor((r.columns - NAME - STAT - 1) / 2)))
     text(frame, r.x, r.y, "HABITS", S.section)
     text(frame, r.x + 7, r.y, `last ${days} days`, S.faint)
     const gx = r.x + NAME + STAT
@@ -1412,11 +2038,16 @@ export function createUsman(deps: Deps) {
       y++
       if (y >= r.y + r.rows) break
       const s = habitStats(h, now.ymd, days)
-      text(frame, r.x, y, truncate(s.name, NAME - 1), S.primary)
+      const row = y
+      const over = st.pointer !== null && st.pointer.y === y && st.pointer.x >= r.x && st.pointer.x < r.x + NAME
+      text(frame, r.x, y, truncate(s.name, NAME - 1), over ? S.score : S.primary)
+      spot({ x: r.x, y, columns: NAME + STAT - 1, rows: 1 }, `${s.name}\n${s.current} in a row, best ${s.best}. Click for more.`, () => openHabit(h, r.x, row))
       text(frame, r.x + NAME, y, `${s.current}d`.padStart(3), s.current ? S.free : S.faint)
       text(frame, r.x + NAME + 4, y, `/${s.best}`, S.faint)
       s.spark.forEach((v, i) => {
         const x = gx + i * 2
+        const date = addDays(now.ymd, i - days + 1)
+        spot({ x, y: row, columns: 2, rows: 1 }, `${s.name}, ${date === now.ymd ? "today" : `${dayName(date)} ${shortDate(date)}`}\n${v >= 1 ? "Done. Click to take it back." : `${v > 0 ? "Partly done" : "Not done"}. Click if you did it.`}`, () => toggleHabit(h, date))
         if (v >= 1) text(frame, x, y, "■", { fg: LAV })
         else if (v > 0) text(frame, x, y, "■", { fg: "#4750b0" })
         else text(frame, x, y, "·", { fg: i === days - 1 ? TXT.faint : "#3a3860" })
@@ -1434,7 +2065,8 @@ export function createUsman(deps: Deps) {
   function panel(frame: Frame, r: Rect, now: Wall, stacked: boolean, reminder?: string) {
     if (stacked) {
       const half = Math.floor((r.columns - 3) / 2)
-      chart(frame, { x: r.x, y: r.y, columns: half, rows: r.rows }, now)
+      if (st.big) habits(frame, { x: r.x, y: r.y, columns: half, rows: r.rows }, now)
+      else chart(frame, { x: r.x, y: r.y, columns: half, rows: r.rows }, now)
       const hx = r.x + half + 3
       for (let y = r.y; y < r.y + r.rows; y++) text(frame, hx - 2, y, "│", S.hourRule)
       heatmap(frame, { x: hx, y: r.y, columns: r.x + r.columns - hx, rows: r.rows }, now)
@@ -1455,36 +2087,23 @@ export function createUsman(deps: Deps) {
     const left = () => r.y + r.rows - y
     // Room the sections below the art need: chart (10 at least), levers (8), habits (title, rows, dates), gaps.
     const habitRows = 2 + streaks().habits.length
-    const below = 9 + 1 + 8 + 1 + habitRows
+    // A height set by hand holds as long as the levers and habits still fit under it.
+    const own = st.cache.layout.chart
+    const set = own === null ? null : Math.max(8, Math.min(own, left() - 1 - 8 - 1 - habitRows))
+    const below = (st.big ? -1 : (set ?? 9)) + 1 + 8 + 1 + habitRows
     if (left() - below >= 7) {
       y += art(frame, { x: r.x, y, columns: r.columns, rows: Math.min(15, left() - below - 1) }) + 1
     }
-    const chartRows = Math.min(14, Math.max(9, left() - 1 - 8 - 1 - habitRows))
-    if (left() >= 6) y += chart(frame, { x: r.x, y, columns: r.columns, rows: Math.min(chartRows, left()) }, now) + 1
+    const chartRows = set ?? Math.min(14, Math.max(9, left() - 1 - 8 - 1 - habitRows))
+    if (left() >= 6 && !st.big) {
+      const top = y
+      y += chart(frame, { x: r.x, y, columns: r.columns, rows: Math.min(chartRows, left()) }, now) + 1
+      st.parts.chart = { x: r.x, y: top, columns: r.columns, rows: y - top - 1 }
+      const on = st.pointer !== null && edgeAt(st.pointer.x, st.pointer.y) === "chart"
+      if (left() > 0) text(frame, r.x + Math.floor(r.columns / 2) - 2, y - 1, on ? "━━━━" : "┄┄┄┄", { fg: on || chartEdge.isResizing() ? LAV : "#3a3860" })
+    }
     if (left() >= 8) y += heatmap(frame, { x: r.x, y, columns: r.columns, rows: 8 }, now) + 1
     if (left() >= 2) habits(frame, { x: r.x, y, columns: r.columns, rows: left() }, now)
-  }
-
-  function fizzyPanel(frame: Frame, r: Rect) {
-    const cards = st.cache.cards.cards
-    const when = st.cache.cards.fetchedAt ? zoned(new Date(st.cache.cards.fetchedAt)) : null
-    const head = cfg.name ? `CARDS · ${cfg.name}` : "CARDS"
-    text(frame, r.x, r.y, head, S.lane)
-    if (when) text(frame, r.x + head.length + 2, r.y, `as of ${hm(when.min)}`, S.faint)
-    let y = r.y + 1
-    if (!cfg.fizzy) text(frame, r.x, y + 1, "No card board set up. See usman config.", S.secondary)
-    else if (!cards.length) text(frame, r.x, y + 1, st.fizzy.state === "loading" ? "Loading cards…" : "No cards loaded. Press r.", S.secondary)
-    let col = ""
-    for (const c of cards) {
-      if (y >= r.y + r.rows) break
-      if (c.column !== col) {
-        col = c.column
-        y++
-        text(frame, r.x, y++, col, S.secondary)
-      }
-      text(frame, r.x, y, `#${c.number}`.padEnd(5), S.faint)
-      text(frame, r.x + 5, y++, truncate(c.title, r.columns - 6), S.primary)
-    }
   }
 
   /** The selected block in full: title, times, calendar, lever, card. */
@@ -1515,6 +2134,19 @@ export function createUsman(deps: Deps) {
     if (row.card) text(frame, x + 2, r.y, cardUrl(row.card) ?? `card #${row.card}`, S.faint, clip)
   }
 
+  /** The key a footer hint stands for, or null when it names several. */
+  function hintKey(k: string): Key | null {
+    const named: Record<string, Key["name"]> = { "⏎": "enter", esc: "escape", tab: "tab" }
+    if (k === "space") return charKey(" ")
+    if (named[k]) return { name: named[k], text: "", ctrl: false, alt: false, shift: false, base: named[k], event: "press", alone: false }
+    return k.length === 1 && k !== "↑" ? charKey(k) : null
+  }
+  /** A hint clicked: the key goes where it would have, the open menu first. */
+  function pressed(key: Key) {
+    if (st.menu && key.name === "escape") st.menu = null
+    else if (!st.menu || !menuKey(key)) keys(key)
+  }
+
   /** Notices or the plan's reminder, then key help. `reminderInPanel`: the side panel shows the reminder, so the footer leaves it out. */
   function footer(frame: Frame, r: Rect, p: Plan, reminderInPanel: boolean) {
     const w = r.columns - 2
@@ -1526,9 +2158,8 @@ export function createUsman(deps: Deps) {
       d.streaksError ? `Streaks ignored: ${d.streaksError}` : "",
       d.actualError ? `What happened ignored: ${d.actualError}` : "",
       calendarFetch.state === "failed" ? `${calendarFetch.message}. Showing cached events.` : "",
-      st.fizzy.state === "failed" ? `${st.fizzy.message}. Showing cached cards.` : "",
     ].filter(Boolean)
-    const loading = calendarFetch.state === "loading" || st.fizzy.state === "loading"
+    const loading = calendarFetch.state === "loading"
     // What a key just did comes first; a problem that lasts is still there when it fades.
     const status: [string, StyleInput] | null = st.flash && st.flash.until > Date.now()
       ? [st.flash.text, S.primary]
@@ -1546,10 +2177,17 @@ export function createUsman(deps: Deps) {
       text(frame, x, r.y, truncate(reminder, remW - 2), S.faint)
       sx += remW + 3
     }
-    let help: [string, string][] = [["↑↓", "select"], ["←→", "day"], ["n", "new"], ["e", "edit"], ["d", "done"], ["l", "log"], ["c", "confirm"], ["x", "skip"], ["D", "delete"], ["u", "undo"], ["1-4", "lane"], ["a", st.layout === "actual" ? "plan" : "actual"], ["?", "all keys"], ["q", "quit"]]
-    const row = focused()
+    let help: [string, string][] = [["↑↓", "select"], ["←→", "day"], ["space", "menu"], ["v", "tasks"], ["W", "week"], ["tab", "layers"], ["i", "ask"], ["/", "find"], ["n", "new"], ["e", "edit"], ["d", "done"], ["l", "log"], ["c", "confirm"], ["x", "skip"], ["D", "delete"], ["u", "undo"], ["1-4", "lane"], ["a", st.layout === "actual" ? "plan" : "actual"], ["?", "all keys"], ["q", "quit"]]
+    const row = part() ? null : focused()
     if (st.form) help = st.form.what === "why" ? [["⏎", "save, or leave it empty"]] : st.form.fields[st.form.at].time ? [["↑↓", "change"], ["←→", "hour, minute"], ["0-9", "type it"], ["n", "now"], ["tab", "next field"], ["⏎", "save"], ["esc", "cancel"]] : [["⏎", "save"], ["tab", "next field"], ["←→", "change"], ["esc", "cancel"]]
-    else if (st.asking && row) {
+    else if (st.find) help = [["↑↓", "pick"], ["⏎", "go there"], ["esc", "close"]]
+    else if (st.menu) help = [["↑↓", "pick"], ["⏎", "do it"], ["esc", "close"]]
+    else if (st.drag) {
+      const to = landing(st.drag)
+      text(frame, r.x + 1, r.y, " ".repeat(w), 0)
+      text(frame, r.x + 1, r.y, truncate(`${st.drag.title || "New block"}: ${hm(to.start)}-${hm(to.end)}, ${laneName(to.lane)}`, w), S.score)
+      help = st.drag.what === "new" ? [["let go", "name it"], ["esc", "never mind"]] : [["let go", "put it here"], ["space", st.drag.push ? "leave the rest" : "take the rest along"], ["esc", "leave it as it was"]]
+    } else if (st.asking && row) {
       // The question takes the footer: what's asked, and where you were then.
       const v = verdictsFor(st.day)[p.rows.indexOf(row)]
       const where = v?.place ? ` You were ${v.place === AWAY ? AWAY : `on ${v.place}`}.` : ""
@@ -1560,14 +2198,22 @@ export function createUsman(deps: Deps) {
     } else if (status && sx - r.x < w) text(frame, sx, r.y, truncate(status[0], r.x + 1 + w - sx), status[1])
     else {
       const open = questions().length
-      if (open) text(frame, sx, r.y, truncate(`? ${open} to confirm: press c`, Math.max(0, r.x + 1 + w - sx)), { fg: ASK })
+      if (open) {
+        const end = text(frame, sx, r.y, truncate(`? ${open} to confirm: press c`, Math.max(0, r.x + 1 + w - sx)), { fg: ASK })
+        spot({ x: sx, y: r.y, columns: end - sx, rows: 1 }, "", () => keys(charKey("c")))
+      }
     }
+    const page = part()
+    if (page && !st.form) help = page.hints()
     // On a narrow screen the least-needed hints go first; their keys still work.
     const width = () => help.reduce((n, [k, l]) => n + k.length + 1 + l.length + 2, 0)
-    for (const k of ["1-4", "a", "u", "D", "x"]) if (!st.form && !st.asking && width() > r.columns - 1) help = help.filter((h) => h[0] !== k)
+    for (const k of ["1-4", "D", "x", "u", "l", "/", "c", "a", "e", "d"]) if (!st.form && !st.asking && width() > r.columns - 1) help = help.filter((h) => h[0] !== k)
     const clip = { x: r.x, y: r.y + 1, columns: r.columns - 1, rows: 1 }
     let x = r.x + 1
     for (const [k, label] of help) {
+      // A hint is a button too.
+      const press = hintKey(k)
+      if (press) spot({ x, y: r.y + 1, columns: k.length + 1 + label.length, rows: 1 }, "", () => pressed(press))
       x = text(frame, x, r.y + 1, k, S.key, clip)
       x = text(frame, x + 1, r.y + 1, label, S.faint, clip) + 2
     }
@@ -1578,16 +2224,11 @@ export function createUsman(deps: Deps) {
     const W = Math.min(columns, frame.rect.columns - 4)
     const x = Math.floor((frame.rect.columns - W) / 2)
     const y = Math.max(0, Math.floor((frame.rect.rows - rows) / 2))
-    const edge = { fg: LAV, bg: BOX_BG }
-    text(frame, x, y, `╭─ ${title} ${"─".repeat(W)}`.slice(0, W - 1) + "╮", edge)
-    for (let k = 1; k < rows - 1; k++) {
-      text(frame, x, y + k, "│" + " ".repeat(W - 2) + "│", edge)
-    }
-    text(frame, x, y + rows - 1, "╰" + "─".repeat(W - 2) + "╯", edge)
-    return { x: x + 2, y: y + 1, columns: W - 4, rows: rows - 2 }
+    return boxAt(frame, { x, y, columns: W, rows }, title)
   }
   function drawForm(frame: Frame, f: Form) {
     const r = box(frame, 74, f.fields.length + 5, truncate(f.title, 50))
+    formTop = r.y + 1
     const bg = BOX_BG
     f.fields.forEach((x, i) => {
       const y = r.y + 1 + i
@@ -1619,6 +2260,25 @@ export function createUsman(deps: Deps) {
     })
     text(frame, r.x, r.y + r.rows - 1, truncate(f.error || (f.what === "why" ? "⏎ save, or leave it empty" : "⏎ save   tab next   esc cancel"), r.columns), { fg: f.error ? RED : TXT.faint, bg })
   }
+  /** In the form a click picks a field, and the wheel turns the time or the choice it's on. */
+  function formMouse(key: Key, m: { action: string; button: string; x: number; y: number }): boolean {
+    const f = st.form
+    if (!f) return false
+    const i = m.y - formTop
+    const over = i >= 0 && i < f.fields.length
+    if (m.action === "press" && m.button === "left") {
+      if (over) f.at = i
+      return over
+    }
+    if (m.action !== "scroll-up" && m.action !== "scroll-down") return false
+    if (over) f.at = i
+    const field = f.fields[f.at]
+    const up = m.action === "scroll-up"
+    if (!field.time && !field.choices.length) return over
+    const name = field.time ? (up ? "up" : "down") : up ? "left" : "right"
+    return typeInForm({ name, text: "", ctrl: false, alt: false, shift: false, base: name, event: "press", alone: key.alone })
+  }
+  let formTop = 0
   function drawHelpBox(frame: Frame) {
     const r = box(frame, 76, HELP.length + 4, "Keys")
     HELP.forEach(([k, what], i) => {
@@ -1627,8 +2287,191 @@ export function createUsman(deps: Deps) {
     })
   }
 
+  // ---------- the other pages, and asking ----------
+  /** One change made by a part: all its files go back with one u, and none stay when it fails. */
+  function changeFiles(run: () => string): boolean {
+    const before = filesNow(deps.dataDir)
+    let what = ""
+    let failed = ""
+    try {
+      what = run()
+    } catch (err) {
+      failed = (err as Error).message
+    }
+    st.data = null
+    const files = filesChanged(before, filesNow(deps.dataDir))
+    if (failed) {
+      if (files.length) putBack(deps.dataDir, files)
+      say(`Nothing changed: ${failed}`)
+      return false
+    }
+    if (files.length) {
+      st.undo.push({ day: st.day, what, plan: newPlan(st.day), actual: [], after: "", log: null, files, apart: true })
+      if (st.undo.length > UNDO) st.undo.shift()
+    }
+    say(what)
+    return true
+  }
+  const host: Host = {
+    dataDir: deps.dataDir,
+    clock: deps.clock,
+    say,
+    redraw: () => st.redraw(),
+    change: changeFiles,
+    goBlock: (day: string, block: string) => {
+      st.page = "plan"
+      if (block) goBlock(day, block)
+      else if (st.day !== day) goto(day)
+    },
+    planTask: (title: string, task: number, kind: Kind) => {
+      st.page = "plan"
+      openAt(() => openNew(null, kind))
+      const f = st.form as Form | null
+      if (!f) return
+      f.fields[0].text = title
+      f.fields[0].fresh = false
+      f.at = 1
+      st.formCard = task
+    },
+    close: () => {
+      st.page = "plan"
+    },
+  }
+  const board = createBoard(host)
+  const week = createWeek({
+    ...host,
+    events: () => st.cache.calendar.events,
+    ramps,
+    past,
+    fetch: (ymd: string) => {
+      if ((st.fetches.get(ymd)?.state ?? "idle") === "idle") fetchDay(ymd)
+    },
+  })
+  const stack = createStack({
+    ...host,
+    step: (by: number) => {
+      st.look = null
+      const rows = plan().rows
+      if (!rows.length) return
+      st.selection = { mode: "pinned", index: Math.max(0, Math.min(rows.length - 1, selected(rows, posOf(rows, deps.clock())) + by)) }
+    },
+  })
+  const ask_ = createAsk({
+    ...host,
+    things: () => thingsNow(),
+    day: () => st.day,
+    selected: () => {
+      const row = st.page === "plan" || st.page === "layers" ? focused() : null
+      return row ? blockKey(row) : ""
+    },
+    run: (argv: string[]) => {
+      const out: string[] = []
+      const io: Io = { dataDir: deps.dataDir, clock: deps.clock, out: (s: string) => void out.push(s), err: (s: string) => void out.push(s), stdin: () => "", config: cfg, person: false }
+      const code = runCli(argv, io)
+      return { code, out: out.join("\n") }
+    },
+    think: deps.think ?? null,
+  })
+  /** The part on screen, or null when it's the plan. */
+  const part = (): Part | null => (st.page === "tasks" ? board : st.page === "week" ? week : st.page === "layers" ? stack : null)
+  /** What can be pointed at right now. */
+  function thingsNow(): Thing[] {
+    const p = part()
+    if (p) return p.things()
+    const rows = plan().rows
+    const out: Thing[] = []
+    for (const h of st.hits) {
+      const row = rows[h.i]
+      if (!row) continue
+      const was = out.find((t) => t.ref === blockKey(row) && t.x === h.x0)
+      if (was) {
+        // A block's title row is drawn after its body.
+        const end = Math.max(was.y + was.rows, h.y + 1)
+        was.y = Math.min(was.y, h.y)
+        was.rows = end - was.y
+      }
+      else out.push({ x: h.x0, y: h.y, columns: h.x1 - h.x0, rows: 1, kind: "block", ref: blockKey(row), text: `${row.start}-${row.end} ${row.title}` })
+    }
+    for (const s of st.spots) if (s.tip) out.push({ x: s.x, y: s.y, columns: s.columns, rows: s.rows, kind: "text", ref: "", text: s.tip.split("\n").join(". ") })
+    return out
+  }
+  /** The tasks and a day's traces, read again when their file changes. A broken file is an empty one here; its own page says why. */
+  let tasksRead: { key: string; tasks: Tasks } | null = null
+  function tasksNow(): Tasks {
+    const key = fileStamp(tasksPath(deps.dataDir))
+    if (tasksRead && tasksRead.key === key) return tasksRead.tasks
+    let tasks: Tasks = { next: 1, tasks: [] }
+    try {
+      tasks = readTasks(deps.dataDir)
+    } catch (err) {
+      say((err as Error).message)
+    }
+    tasksRead = { key, tasks }
+    return tasks
+  }
+  let tracesRead: { key: string; traces: Trace[] } | null = null
+  function tracesOn(ymd: string): Trace[] {
+    const key = `${ymd}|${fileStamp(tracesPath(deps.dataDir, ymd))}`
+    if (tracesRead && tracesRead.key === key) return tracesRead.traces
+    let traces: Trace[] = []
+    try {
+      traces = readTraces(deps.dataDir, ymd)
+    } catch (err) {
+      say((err as Error).message)
+    }
+    tracesRead = { key, traces }
+    return traces
+  }
+  /** Opens the layers on something recorded: the block it happened in, else its own stretch of the day. */
+  function lookAt(t: Trace) {
+    const a = Math.max(0, minutesOn(st.day, t.start))
+    const b = Math.max(a, Math.min(1439, minutesOn(st.day, t.end)))
+    const rows = plan().rows
+    const shared = (r: Row) => Math.min(b, toMin(r.end)) - Math.max(a, toMin(r.start))
+    let best = -1
+    rows.forEach((r, i) => {
+      if (shared(r) >= 0 && (best < 0 || shared(r) > shared(rows[best]))) best = i
+    })
+    // A block that holds at least half of it, or a moment inside one.
+    if (best >= 0 && shared(rows[best]) * 2 >= b - a) {
+      st.look = null
+      st.selection = { mode: "pinned", index: best }
+    } else st.look = checkRow({ start: hm(a), end: hm(b), title: t.title, kind: "open" })
+    st.page = "layers"
+  }
+  /** The time kept around a block: a longer one it sits in, or the buffers that touch it. */
+  function around(rows: Row[], row: Row): { start: string; end: string; title: string } {
+    const inside = rows.find((x) => x !== row && toMin(x.start) <= toMin(row.start) && toMin(x.end) >= toMin(row.end) && toMin(x.end) - toMin(x.start) > toMin(row.end) - toMin(row.start))
+    if (inside) return { start: inside.start, end: inside.end, title: inside.title }
+    const before = rows.find((x) => x.kind === "buffer" && x.end === row.start)
+    const after = rows.find((x) => x.kind === "buffer" && x.start === row.end)
+    return { start: before ? before.start : row.start, end: after ? after.end : row.end, title: (before ?? after)?.title ?? "" }
+  }
+  function layersOf(row: Row, at: number, of: number): StackData {
+    const traces = during(tracesOn(st.day), st.day, row)
+    const kept = around(plan().rows, row)
+    return {
+      day: st.day,
+      row,
+      at,
+      of,
+      blockedStart: kept.start,
+      blockedEnd: kept.end,
+      blockedTitle: kept.title,
+      task: row.card !== undefined ? (tasksNow().tasks.find((t) => t.n === row.card) ?? null) : null,
+      ramp: (row.cal !== undefined ? ramps.get(row.cal) : undefined) ?? RAMP.block,
+      cards: LAYERS.flatMap((l) => traces.filter((t) => t.layer === l)),
+    }
+  }
+
+  /** The frame on screen: a drag follows the pointer through it. */
+  let screen: Frame | null = null
   function view(frame: Frame) {
     st.hits = []
+    st.spots = []
+    st.plot = null
+    st.parts = { main: NOWHERE, chart: NOWHERE, strip: NOWHERE }
+    screen = frame
     const light = isLight(frame.background)
     selBg = light ? SEL_BG : SEL_BG_DARK
     selMark = light ? SEL_MARK_LIGHT : SEL_MARK_DARK
@@ -1646,47 +2489,178 @@ export function createUsman(deps: Deps) {
     header(frame, { x: head.x, y: head.y, columns: head.columns, rows: 1 }, now, p)
     nowStrip(frame, { x: head.x, y: head.y + 1, columns: head.columns, rows: 1 }, now, p)
     if (hasSignal) signalStrip(frame, { x: head.x, y: head.y + 2, columns: head.columns, rows: 1 }, p, now)
-    detail(frame, { x: foot.x, y: foot.y + 1, columns: foot.columns, rows: 1 }, now, p)
+    if (st.page === "week") week.detail(frame, { x: foot.x, y: foot.y + 1, columns: foot.columns, rows: 1 })
+    else detail(frame, { x: foot.x, y: foot.y + 1, columns: foot.columns, rows: 1 }, now, p)
     // The reminder sits at the bottom of the side panel when that panel is a full column of stats.
     const reminderInPanel = st.panel === "stats" && W >= 120
     footer(frame, { x: foot.x, y: foot.y + 2, columns: foot.columns, rows: 2 }, p, reminderInPanel)
+    const page = part()
+    if (page) {
+      if (st.page === "layers") {
+        const at = p.rows.length ? selected(p.rows, posOf(p.rows, now)) : -1
+        if (st.look) stack.show(layersOf(st.look, 0, 1))
+        else if (at >= 0) stack.show(layersOf(p.rows[at], at, p.rows.length))
+      }
+      page.draw(frame, { x: body.x + 1, y: body.y, columns: body.columns - 2, rows: body.rows })
+      if (st.help) drawHelpBox(frame)
+      ask_.draw(frame)
+      return
+    }
     let main: Rect
     let side: Rect
     // Every view keeps the same frame (side panel included), so switching with v or a moves nothing.
     if (W >= 120) {
-      ;[main, side] = split(body, "columns", [-1, W >= 140 ? 46 : 42], 3)
-      for (let y = body.y; y < body.y + body.rows; y++) text(frame, side.x - 2, y, "│", S.hourRule)
+      const wide = Math.max(35, Math.min(st.cache.layout.side ?? (W >= 140 ? 46 : 42), W - 53))
+      ;[main, side] = split(body, "columns", [-1, wide], 3)
+      st.parts.main = main
+      const on = sideEdge.isResizing() || (st.pointer !== null && edgeAt(st.pointer.x, st.pointer.y) === "side")
+      for (let y = body.y; y < body.y + body.rows; y++) text(frame, side.x - 2, y, on ? "┃" : "│", on ? { fg: LAV } : S.hourRule)
     } else {
       // Stacked: the chart and lever grid sit side by side in a strip under the plan.
-      const strip = body.rows >= 20 ? 10 : 0
+      const strip = body.rows >= 20 ? Math.max(8, Math.min(st.cache.layout.strip ?? 10, body.rows - 9)) : 0
       ;[main, side] = split(body, "rows", [-1, strip], 1)
       side = { x: side.x + 1, y: side.y, columns: side.columns - 2, rows: side.rows }
+      if (strip) {
+        st.parts.strip = side
+        if (stripEdge.isResizing() || (st.pointer !== null && edgeAt(st.pointer.x, st.pointer.y) === "strip")) text(frame, side.x, side.y - 1, "━".repeat(side.columns), { fg: LAV })
+      }
     }
     main = { x: main.x + 1, y: main.y, columns: main.columns - 1, rows: main.rows }
-    if (st.layout === "lanes") layered(frame, main, now, p)
+    if (st.big) chart(frame, { x: main.x, y: main.y, columns: main.columns - 1, rows: main.rows }, now)
+    else if (st.layout === "lanes") layered(frame, main, now, p)
     else if (st.layout === "actual") layered(frame, main, now, p, true)
     else list(frame, main, now, p)
     if (side.rows > 0) {
-      if (st.panel === "cards") fizzyPanel(frame, side)
+      if (st.panel === "tasks") board.drawSide(frame, side)
       else panel(frame, side, now, W < 120, p.reminder)
     }
     if (st.form) drawForm(frame, st.form)
     else if (st.help) drawHelpBox(frame)
+    else if (st.find) drawFind(frame, st.find)
+    else if (st.menu) drawMenu(frame, st.menu)
+    else if (!st.drag && !ask_.isOpen()) drawTip(frame)
+    ask_.draw(frame)
   }
 
+  /** Whether the lanes are on screen: not the list, nor the big curve. */
+  const lanesOn = () => st.layout !== "list" && !st.big
+  /** Zooms the hours in (1) or out (-1), keeping the time at screen row `y` where it is. */
+  function zoomLanes(by: number, y: number) {
+    const v = st.lanesView
+    if (!v || !lanesOn()) return
+    const to = ZOOMS[ZOOMS.indexOf(v.scale) - by]
+    if (to === undefined) return
+    const row = Math.max(0, Math.min(v.rows - 1, y - v.y))
+    st.cache.layout.zoom = to
+    st.scrollMin = Math.max(0, (v.top + row) * v.scale - row * to)
+    persist()
+  }
+  /** z and Z: the big curve when it's open, else the hours, around the selected block. */
+  function zoom(by: number) {
+    if (st.big) return zoomCurve(by > 0 ? 1 / 1.5 : 1.5, 0)
+    const row = focused()
+    const hit = st.hits.find((h) => h.i === (row ? plan().rows.indexOf(row) : -1))
+    zoomLanes(by, hit ? hit.y : st.lanesView ? st.lanesView.y : 0)
+  }
   /** Scrolls the lanes by `rows` grid rows (minus is up), from wherever they are now. */
   function scrollLanes(rows: number) {
     const v = st.lanesView
-    if (!v || st.layout === "list") return
+    if (!v || !lanesOn()) return
     const top = Math.max(0, Math.min(v.top + rows, Math.max(0, v.height - v.rows)))
+    v.top = top
     st.scrollMin = top * v.scale
   }
 
+  /** A left press on the lanes, on a block or an empty spot, may be the start of a drag. */
+  function grab(key: Key, x: number, y: number, hit: { i: number; last: boolean } | undefined, lane: LaneId | undefined) {
+    const v = st.lanesView
+    const rows = plan().rows
+    if (!screen || !v || !rows.length || !lanesOn()) return
+    // The lanes stay put under the pointer from here on, though the press changed the selection.
+    st.scrollMin = v.top * v.scale
+    const row = hit ? rows[hit.i] : null
+    const at = v.top + y - v.y
+    if (row) held = { what: hit?.last ? "end" : "move", key: blockKey(row), title: row.title, start: toMin(row.start), end: toMin(row.end), lane: laneOf(row), grab: at, x, y, push: false }
+    else if (lane && lane !== "ACTUAL") held = { what: "new", key: "", title: "", start: at * v.scale, end: at * v.scale, lane, grab: at, x, y, push: false }
+    else return
+    drag.mouse(key, screen)
+  }
+
+  /** Ctrl+K anywhere, or i where no text is being typed: point and say what should happen. */
   function keys(key: Key): boolean {
+    if (!screen) return planKeys(key)
+    if (ask_.isOpen()) return ask_.keys(key, screen)
+    const page = part()
+    const typing = st.form !== null || st.find !== null || (page ? page.typing() : false)
+    // Photos dropped on the terminal arrive as their pasted paths.
+    const photos = key.name === "paste" && !typing ? droppedPhotos(key.text) : []
+    if (photos.length) {
+      host.change(() => {
+        const days = photos.map((p): string => addPhoto(deps.dataDir, p).day)
+        return photos.length === 1 ? `Photo added on ${days[0]}.` : `${photos.length} photos added.`
+      })
+      return true
+    }
+    const ch = key.name === "char" && !key.ctrl && !key.alt ? key.text : ""
+    if ((key.ctrl && key.base === "k") || (ch === "i" && !typing && !st.asking && !st.help && !st.menu && !st.drag)) {
+      st.pointer = null
+      ask_.open()
+      return true
+    }
+    if (st.help || typing && !page) return planKeys(key)
+    if (page && !page.typing()) {
+      if (ch === "q") {
+        st.quit()
+        return true
+      }
+      if (ch === "?") {
+        st.help = true
+        return true
+      }
+      if (ch === "u") {
+        undo()
+        return true
+      }
+    }
+    if (!st.asking && !st.menu && !st.drag && !typing) {
+      const to = ch === "v" ? "tasks" : ch === "W" ? "week" : key.name === "tab" && (st.page === "plan" || st.page === "layers") ? "layers" : ""
+      if (to) {
+        st.pointer = null
+        if (to === "week" && st.page !== "week") week.show(st.day)
+        if (to === "layers" && st.page !== "layers" && !focused()) say("No block to look into.")
+        else st.page = st.page === to ? "plan" : to
+        st.look = null
+        return true
+      }
+    }
+    const m = key.mouse
+    // The footer's hints are buttons on every page.
+    if (page && m && m.action === "press" && m.button === "left" && m.y === screen.rect.rows - 1) {
+      const under = spotAt(m.x, m.y)
+      if (under?.press) {
+        under.press()
+        return true
+      }
+    }
+    return page ? page.keys(key, screen) : planKeys(key)
+  }
+  function planKeys(key: Key): boolean {
+    // The pointer only passing over: nothing to do, unless the menu follows it.
+    if (key.mouse && (key.mouse.action === "move" || key.mouse.action === "drag" || key.mouse.action === "release")) {
+      const seen = hover(key.mouse.x, key.mouse.y)
+      return menuMouse(key.mouse) || seen
+    }
+    // Esc puts a dragged block back; other keys wait until it's let go.
+    if (st.drag && key.name !== "mouse") {
+      if (key.name === "char" && key.text === " ") st.drag.push = !st.drag.push
+      return true
+    }
+    if (key.name !== "mouse") st.pointer = null
     const ch = key.name === "char" ? key.text : ""
     const rows = plan().rows
     const now = deps.clock()
     if (key.name !== "mouse") {
+      if (st.find) return findKey(key)
       if (st.help) {
         st.help = false
         return true
@@ -1701,12 +2675,45 @@ export function createUsman(deps: Deps) {
     }
     if (key.name === "mouse") {
       const m = key.mouse
+      // The footer's hints work whatever is open.
+      const under = m && m.action === "press" && m.button === "left" ? spotAt(m.x, m.y) : null
+      if (m && under?.press && screen && m.y === screen.rect.rows - 1) {
+        under.press()
+        return true
+      }
+      if (m && st.find) return findMouse(m)
+      if (m && st.form) return formMouse(key, m)
+      if (m && st.menu) return menuMouse(m)
+      if (m && m.action === "press" && m.button === "right") {
+        const hit = st.hits.find((h) => h.y === m.y && m.x >= h.x0 && m.x < h.x1)
+        if (!hit || st.form || st.asking || st.help || st.drag) return false
+        if (st.lanesView && lanesOn()) st.scrollMin = st.lanesView.top * st.lanesView.scale
+        st.selection = { mode: "pinned", index: hit.i }
+        openMenu(m.x, m.y)
+        return true
+      }
       // A click selects a block, a second one opens it; two clicks on an empty spot start a block there.
       if (m && m.action === "press" && m.button === "left") {
-        if (st.form || st.asking || st.help) return true
+        if (st.asking || st.help || st.drag) return true
+        if (under?.press) {
+          under.press()
+          return true
+        }
+        const edge = edgeAt(m.x, m.y)
+        if (edge) {
+          const again = st.lastClick.spot === edge && Date.now() - st.lastClick.at < DOUBLE_CLICK_MS
+          st.lastClick = again ? { spot: "", at: 0 } : { spot: edge, at: Date.now() }
+          grabEdge(edge, key, again)
+          return true
+        }
+        if (st.plot && screen && within(st.plot.rect, m.x, m.y)) {
+          st.pointer = { x: m.x, y: m.y }
+          pan.mouse(key, screen)
+          return true
+        }
         const hit = st.hits.find((h) => h.y === m.y && m.x >= h.x0 && m.x < h.x1)
         const v = st.lanesView
-        const lane = !hit && v && st.layout !== "list" && m.y >= v.y && m.y < v.bottom ? v.lanes.find((k) => m.x >= k.x && m.x < k.x + k.w) : undefined
+        const lane = !hit && v && lanesOn() && m.y >= v.y && m.y < v.bottom ? v.lanes.find((k) => m.x >= k.x && m.x < k.x + k.w) : undefined
         if (!hit && !lane) return false
         const spot = hit ? `${hit.i}` : `${m.x},${m.y}`
         const again = st.lastClick.spot === spot && Date.now() - st.lastClick.at < DOUBLE_CLICK_MS
@@ -1715,10 +2722,20 @@ export function createUsman(deps: Deps) {
           st.selection = { mode: "pinned", index: hit.i }
           if (again) openAt(() => openEdit(rows[hit.i]))
         } else if (again && v && lane) openAt(() => openNew(Math.min(1409, (v.top + m.y - v.y) * v.scale), KIND_OF[lane.id]))
+        if (again) drag.cancel()
+        else grab(key, m.x, m.y, hit, lane?.id)
         return true
       }
       if (!m || (m.action !== "scroll-up" && m.action !== "scroll-down")) return false
-      scrollLanes(m.action === "scroll-up" ? -3 : 3)
+      const up = m.action === "scroll-up"
+      if (st.plot && within(st.plot.rect, m.x, m.y)) {
+        zoomCurve(up ? 1 / 1.12 : 1.12, (m.x - st.plot.rect.x + 0.5) / st.plot.rect.columns)
+        return true
+      }
+      const v = st.lanesView
+      // On the hours, or with Ctrl, the wheel zooms.
+      if (v && !st.drag && (key.ctrl || (v.lanes.length > 0 && m.x < v.lanes[0].x)) && m.y >= v.y && m.y < v.bottom) zoomLanes(up ? 1 : -1, m.y)
+      else scrollLanes(up ? -3 : 3)
       return true
     }
     // Moving the selection or the day hands scrolling back to the automatic view.
@@ -1747,10 +2764,29 @@ export function createUsman(deps: Deps) {
     else if (ch === ".") nudge(15, 0)
     else if (ch === "-") nudge(0, -15)
     else if (ch === "=" || ch === "+") nudge(0, 15)
-    else if (ch === "?") st.help = true
-    else if (ch === "f") st.panel = st.panel === "cards" ? "stats" : "cards"
-    else if (ch === "g") st.chart = (st.chart + 1) % CHART_VIEWS.length
-    else if (ch === "v") st.layout = st.layout === "list" ? "lanes" : "list"
+    else if (ch === "/") openFind()
+    else if (ch === ">") pushRest(15)
+    else if (ch === "<") pushRest(-15)
+    else if (ch === "z") zoom(1)
+    else if (ch === "Z") zoom(-1)
+    else if (ch === "0") {
+      st.span = null
+      st.scrollMin = null
+      st.cache.layout.zoom = null
+      persist()
+    } else if (ch === "G" || (key.name === "escape" && st.big)) st.big = !st.big
+    else if (ch === " ") {
+      // Beside the block, or in the corner when it's out of view.
+      const row = focused()
+      const hit = st.hits.find((h) => h.i === (row ? rows.indexOf(row) : -1))
+      openMenu(hit ? hit.x0 + 6 : 2, hit ? hit.y : 2)
+    } else if (ch === "?") st.help = true
+    else if (ch === "f") st.panel = st.panel === "tasks" ? "stats" : "tasks"
+    else if (ch === "g") {
+      st.chart = (st.chart + 1) % CHART_VIEWS.length
+      st.span = null
+    } else if (st.big && (ch === "V" || ch === "a")) st.big = false
+    else if (ch === "V") st.layout = st.layout === "list" ? "lanes" : "list"
     else if (ch === "a") st.layout = st.layout === "actual" ? "lanes" : "actual"
     else if (key.name === "up" || ch === "k" || key.name === "down" || ch === "j") {
       if (!rows.length) return true
@@ -1759,15 +2795,21 @@ export function createUsman(deps: Deps) {
       st.selection = { mode: "pinned", index: Math.max(0, Math.min(rows.length - 1, cur + step)) }
     } else if (ch === "o") {
       const row = focused()
-      const url = row && row.card ? cardUrl(row.card) : undefined
-      if (!row || !row.card) say("This block has no card.")
-      else if (!url) say(`Card #${row.card} has no link: set cardsUrl (usman config set cardsUrl URL).`)
+      if (!row || !row.card) say("This block has no task.")
       else {
-        say(`Opening ${url}`)
-        deps.open(url).catch(() => {
-          say(`Could not open it. The card is at ${url}`)
-          st.redraw()
-        })
+        const has = tasksNow().tasks.some((t) => t.n === row.card)
+        const url = cardUrl(row.card)
+        if (has) {
+          st.page = "tasks"
+          board.open(row.card)
+        } else if (!url) say(`There's no task ${row.card}.`)
+        else {
+          say(`Opening ${url}`)
+          deps.open(url).catch(() => {
+            say(`Could not open it. The card is at ${url}`)
+            st.redraw()
+          })
+        }
       }
     } else if (ch === "q") st.quit()
     else return false
@@ -1790,7 +2832,7 @@ export function createUsman(deps: Deps) {
     tick() {
       const today = deps.clock().ymd
       if (today !== st.today) {
-        if (st.day === st.today && !st.form && !st.asking) goto(today)
+        if (st.day === st.today && !st.form && !st.asking && !st.drag && !st.menu) goto(today)
         st.today = today
       }
       if (Date.now() - st.lastPoll >= POLL_MS) refresh()

@@ -42,7 +42,19 @@ const nodeOnly = [
   ...readdirSync(join(root, "test")).filter((f) => f.endsWith(".ts")).map((f) => `test/${f}`),
   ...readdirSync(join(root, "scripts")).filter((f) => f.endsWith(".ts")).map((f) => `scripts/${f}`),
 ]
-const [app, ...rest] = await Promise.all([coverage("app.ts", ["divergences"]), ...nodeOnly.map((f) => coverage(f, []))])
+// Four at a time: each is a compiler using several cores, and twenty at once stall the machine.
+const jobs = [() => coverage("app.ts", ["divergences"]), ...nodeOnly.map((f) => () => coverage(f, []))]
+const results: { failed: boolean; diagnostics: Diagnostic[] }[] = []
+let next = 0
+await Promise.all(
+  Array.from({ length: 4 }, async () => {
+    while (next < jobs.length) {
+      const i = next++
+      results[i] = await jobs[i]()
+    }
+  }),
+)
+const [app, ...rest] = results
 
 const problems: string[] = []
 for (const d of app.diagnostics) if (d.severity === "error" || d.category === "divergence") problems.push(`${where(d)}: ${d.code} ${d.message}`)

@@ -66,6 +66,18 @@ export function compound(streaks: Streaks, today: string): Point[] {
 /** The "every day full" reference: 1.01^t. */
 export const ideal = (t: number) => 1.01 ** t
 
+/** Fewer days than this say nothing about where p is going. */
+const PACE_FROM = 3
+/**
+ * What a day has multiplied p by lately: the average of the last 14 finished days (today isn't
+ * over). Null until there are enough of them to go by.
+ */
+export function pace(pts: Point[], today: string): number | null {
+  const last = pts.filter((x) => x.date !== today).slice(-14)
+  if (last.length < PACE_FROM) return null
+  return Math.exp(last.reduce((a, x) => a + Math.log(1 + 0.01 * (2 * x.s - 1)), 0) / last.length)
+}
+
 /** One line on where the curve is heading, from the last 7 points. */
 export function curveNote(pts: Point[]): string {
   if (!pts.length) return "Starts with your first day."

@@ -83,7 +83,7 @@ test("a day where everything was skipped leaves p where it was; a day with nothi
 test("dashboard: d on a lever raises today's score at once; x skips a block and leaves it out", () => {
   const dir = mkdtempSync(join(tmpdir(), "usman-"))
   cpSync(join(import.meta.dirname, "..", "examples", "data"), dir, { recursive: true })
-  const usman = createUsman({ dataDir: dir, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: dir, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   // Six levers today, two of them over by 13:30. All six count, so nothing is 100% while some are ahead.
   must(app.find("levers 0%, 6 left"), "all six before")

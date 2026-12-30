@@ -25,6 +25,14 @@ interface IcsCalendar extends CalendarSetup {
   /** The secret address. It's a password: never logged, shown or committed. */
   url: string
 }
+/** Asking the AI by pointing: which program answers. */
+export interface Ai {
+  on: boolean
+  /** The program, default "claude". */
+  bin: string | undefined
+  /** The model it's told to use; its own default when unset. */
+  model: string | undefined
+}
 export interface Config {
   /** The person's first name, for the screen. Optional. */
   name: string | undefined
@@ -42,6 +50,13 @@ export interface Config {
   fizzy: { bin: string | undefined; board: string; columns: string[] } | undefined
   /** Window titles ActivityWatch must never show: regexes; a match shows as `label`. */
   private: { label: string; patterns: string[] }
+  /** Kilometers or miles, for workouts imported from now on. */
+  units: "km" | "mi"
+  /** The Last.fm account songs are read from. The key is a secret, like a calendar link. */
+  lastfm: { user: string; key: string } | undefined
+  /** Whether the dashboard notes what the Mac's Music and Spotify apps play. */
+  playing: boolean
+  ai: Ai
 }
 
 export const configPath = (dir: string) => join(dir, "config.json")
@@ -54,7 +69,7 @@ class ConfigError extends DataError {
 }
 
 export function defaultConfig(): Config {
-  return { name: undefined, timeZone: systemTimeZone(), start: undefined, ics: [], hey: undefined, cardsUrl: undefined, fizzy: undefined, private: { label: "Private", patterns: [] } }
+  return { name: undefined, timeZone: systemTimeZone(), start: undefined, ics: [], hey: undefined, cardsUrl: undefined, fizzy: undefined, private: { label: "Private", patterns: [] }, units: "km", lastfm: undefined, playing: false, ai: { on: true, bin: undefined, model: undefined } }
 }
 
 /** The one way to copy a config: `c` with the fields in `p` over it, for the same reasons as rowOf in model.ts. */
@@ -68,6 +83,10 @@ export function configOf(c: Config, p: Partial<Config> = {}): Config {
     cardsUrl: "cardsUrl" in p ? p.cardsUrl : c.cardsUrl,
     fizzy: "fizzy" in p ? p.fizzy : c.fizzy,
     private: p.private ?? c.private,
+    units: p.units ?? c.units,
+    lastfm: "lastfm" in p ? p.lastfm : c.lastfm,
+    playing: p.playing ?? c.playing,
+    ai: p.ai ?? c.ai,
   }
   return out
 }
@@ -148,6 +167,24 @@ export function checkConfig(raw: unknown): Config {
       throw new ConfigError("private.patterns", `"${x}" is not a valid regex`)
     }
   }
+  const units = str(r.units, "units") ?? "km"
+  if (units !== "km" && units !== "mi") throw new ConfigError("units", "must be km or mi")
+  let lastfm: Config["lastfm"]
+  if (r.lastfm !== undefined && r.lastfm !== null) {
+    const l = r.lastfm as Record<string, unknown>
+    const user = str(l.user, "lastfm.user", true)!
+    const key = str(l.key, "lastfm.key", true)!
+    if (!/^[A-Za-z][\w-]{1,63}$/.test(user)) throw new ConfigError("lastfm.user", "must be a Last.fm user name")
+    // The message never repeats the key.
+    if (!/^[0-9a-f]{32}$/i.test(key)) throw new ConfigError("lastfm.key", "must be the 32 letters and digits Last.fm calls the API key")
+    lastfm = { user, key }
+  }
+  const yes = (v: unknown, field: string, usual: boolean): boolean => {
+    if (v === undefined || v === null) return usual
+    if (typeof v !== "boolean") throw new ConfigError(field, "must be true or false")
+    return v
+  }
+  const ai = (r.ai && typeof r.ai === "object" ? r.ai : {}) as Record<string, unknown>
   const start = str(r.start, "start")
   if (start !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(start)) throw new ConfigError("start", "must be a date, YYYY-MM-DD")
   return {
@@ -159,6 +196,10 @@ export function checkConfig(raw: unknown): Config {
     cardsUrl,
     fizzy,
     private: { label: str(p.label, "private.label") ?? "Private", patterns: patterns as string[] },
+    units,
+    lastfm,
+    playing: yes(r.playing, "playing", false),
+    ai: { on: yes(ai.on, "ai.on", true), bin: str(ai.bin, "ai.bin"), model: str(ai.model, "ai.model") },
   }
 }
 
@@ -210,7 +251,7 @@ export function applyConfig(c: Config) {
   })
 }
 
-/** The config as it may be shown or printed: secret links reduced to their host. */
+/** The config as it may be shown or printed: secret links reduced to their host, the Last.fm key hidden. */
 export function publicConfig(c: Config): Record<string, unknown> {
   return {
     name: c.name ?? null,
@@ -221,6 +262,10 @@ export function publicConfig(c: Config): Record<string, unknown> {
     cardsUrl: c.cardsUrl ?? null,
     fizzy: c.fizzy ?? null,
     private: c.private,
+    units: c.units,
+    lastfm: c.lastfm ? { user: c.lastfm.user, key: "(hidden)" } : null,
+    playing: c.playing,
+    ai: { on: c.ai.on, bin: c.ai.bin ?? null, model: c.ai.model ?? null },
   }
 }
 
@@ -238,10 +283,14 @@ function rawConfig(c: Config): Record<string, unknown> {
     cardsUrl: c.cardsUrl,
     fizzy: c.fizzy,
     private: c.private.patterns.length || c.private.label !== "Private" ? c.private : undefined,
+    units: c.units === "km" ? undefined : c.units,
+    lastfm: c.lastfm,
+    playing: c.playing || undefined,
+    ai: c.ai.on && !c.ai.bin && !c.ai.model ? undefined : c.ai,
   }
 }
 
-/** Checks and saves the config, readable only by you (it can hold secret calendar links). */
+/** Checks and saves the config, readable only by you (it can hold secret calendar links and a Last.fm key). */
 export function writeConfig(dir: string, c: Config): Config {
   const checked = checkConfig(JSON.parse(JSON.stringify(rawConfig(c))))
   writeSecure(configPath(dir), JSON.stringify(rawConfig(checked), null, 2) + "\n")

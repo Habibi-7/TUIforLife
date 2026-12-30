@@ -42,6 +42,7 @@ usman doctor --json                                # what's connected and workin
 usman add tomorrow "Deep work" 09:00-10:30 --lane lever --card 33 --json   # lane: fixed, lever, habit, life
 usman edit tomorrow "Deep work" 09:00-11:00 --json # a block goes by name, start time (09:00) or position ('#3')
 usman edit tomorrow '#3' --clear card --json
+usman move Math tomorrow 16:00 --json               # to another day, keeping everything else (--from DATE)
 usman rm tomorrow "Deep work" --json               # a calendar event taken off stays off
 usman set tomorrow --mode Play --reminder "Water the plants" --json
 usman set today --signal "Exam prep keeps slipping" --next "Book 90 min for calculus" --json   # '' clears either
@@ -55,6 +56,16 @@ usman did 14:00-now "Fixing the login bug" --for "Usman project" --json   # anot
 usman did rm 11:15-11:45 --json                    # clear part of what was recorded
 usman edit Run --missed --json                     # it didn't happen
 usman edit Run --skip --why "Gym closed" --by you --json   # it couldn't happen: left out of the score
+
+usman task --json                                  # open tasks by column, and what was done lately (WORDS, --column, --project, --all)
+usman task show 33 --json                          # one task: notes, steps, comments
+usman task add "Call the bank" --project Life --due fri --step "Find the number" --json   # lands in inbox; --column, --notes, --star
+usman task edit 33 --due 2026-12-14 --star off --clear notes --json
+usman task move 33 doing --json                    # inbox, next, doing, done, later (task done 33 finishes it)
+usman task step 33 "Send it to Dana" --json        # add a step; task check 33 "Send it" ticks it, or opens it again
+usman task comment 33 "Dana wants it by week" --json   # context for next time, signed agent
+usman task rm 33 --json
+usman task import fizzy --board ID --json          # copies cards from Fizzy, read-only; safe to run again
 
 usman habit --json                                 # streaks (habit add NAME, habit rm NAME)
 usman score --json                                 # p over time
@@ -90,12 +101,14 @@ Name things as activities ("Reading on X", "Usman project", "Email"), not sites 
 ## Data
 
 - **Block:** `start`, `end`, `title`, `kind` (`fixed`, `lever`, `habit`, `open`, `buffer`; it picks the dashboard lane), and optionally `cal` (the calendar's name), `lever`, `card` (a card or task number; links through `cardsUrl`), `actual`, `skipped` (true when it couldn't happen for a reason outside the plan: left out of the score), `missed` (true when the person said it didn't happen), `renamed` (true when its title was changed here and the calendar still has another), `why` (the last reason given for it: why it was planned, skipped or missed), `event` (the calendar event it mirrors, `hey:<id>` or `ics:<calendar>:<uid>@<start>`; set by sync), `moved` (true when its time was changed here and the calendar still has another) and `id` (permanent, `b_...`).
+- **Task:** `tasks.json`: `n` (its number, which a block's `card` points to), `title`, `column` (`inbox`, `next`, `doing`, `done`, `later`), and optionally `project`, `notes`, `due`, `star`, `steps` and `comments` (each signed `you` or `agent`). Plan one with `usman add NAME TIME --card N`. Comment what you found or decided on a task you worked on; don't delete a task unless the person asked.
+- **Trace:** something recorded on its own, in `traces-YYYY-MM-DD.json`: a song, a workout, heart rate, sleep or a photo, with `start` and `end` in UTC. The connectors write them; don't edit them.
 - **Outcome:** `usman day --json` gives each block an `outcome` and `how` it's known, from the strongest proof down: someone said so (`you`), the computer's windows named it for at least half its length (`seen`), or it was confirmed three times running with the person in the same place (`usual`, an assumption). A block that's over with none of these is `ask`: ask the person, never guess, and record the answer with `did`, `edit --missed` or `edit --skip`. The person can answer them all with `c` on the dashboard.
 - **What happened:** kept apart from the plan in `actual-YYYY-MM-DD.json`, entries of `start`, `end`, `title`, `source` (`you`, `agent`, or `aw` for an ActivityWatch guess) `block` (the id of the block it was, or `none`) and optionally `why`. The link decides, not the title. When the person tells you what they did instead of the plan, record it with `usman did`, not `usman edit`: the plan stays the plan. The newest entry wins a disputed minute. Window titles the person marked private (`config.private.patterns`) show only as their private label: don't try to recover them.
 - **Day:** `mode` (`Grind` or `Play`), optional `reminder`, optional `signal` (today's limiting factor) and `next` (the one action that removes it), `rows`. `day --json` returns `signal`/`next`/`signalStatus`; `now --json` returns `signal`/`signalStatus`/`nextAction` (`next` there is the next block); `null` when unset. `signalStatus` is `open` until marked done, `done` after, `missed` for an earlier day never marked. When the person says they dealt with the signal, mark it done. A new signal text starts open.
 - **Score, without logging:** a day's lever score is its `lever` blocks done out of those that count. Skipped ones don't count, nor do ones not over yet; one still on `ask` counts as not done until it's answered. A habit is Done on a day when a block with its card (or a `habit` block with its name) is done. Skip what couldn't happen for a reason outside the person's control; don't remove it.
 - **Streaks:** `streaks.json` holds the habits (name, card), and scores and habit days recorded by older versions, which still win for their day.
-- **Setup:** `config.json` (`usman config --json`): time zone, `start`, calendars, `cardsUrl`, an optional Fizzy board, private window patterns. Change it only with `usman init`, `usman config set`, `usman calendar add` and `usman calendar rm`: it can hold secret links.
+- **Setup:** `config.json` (`usman config --json`): time zone, `start`, calendars, `cardsUrl`, private window patterns, `units`, Last.fm, `playing`, `ai`. Change it only with `usman init`, `usman config set`, `usman connect`, `usman calendar add` and `usman calendar rm`: it can hold secret links.
 - **p:** starts at 1.0 on the configured `start` day. Each day multiplies it by `1 + 0.01 × (2s − 1)`, with `s = 0.7 × lever score + 0.3 × habit average` (or whichever the day has). A day with nothing planned counts as `s = 0`; a day where everything was skipped leaves p as it was.
 
 The calendar owns the times and titles of blocks that came from it: each sync (`usman sync`, or the dashboard every 5 minutes) rewrites the plan to match and keeps each block's lever, kind, card and actual by its `event` id. A block taken off a day (`usman rm`) stays off, and a new event starts in the lane a block of that name had last. A new time or title you give a calendar block stays here (`moved`, `renamed`) until the calendar has the same one. usman doesn't touch the calendar, so update the event there yourself if the person wants it kept in step. `--clear moved` or `--clear renamed` hands it back to the calendar. The CLI never writes to a calendar or card board.

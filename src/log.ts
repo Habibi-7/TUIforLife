@@ -16,7 +16,7 @@ export interface Change {
 }
 export const by = (who: Who, why?: string): Change => ({ who, why: why?.trim() || undefined })
 
-export type What = "plan" | "actual" | "streaks" | "rules"
+export type What = "plan" | "actual" | "streaks" | "rules" | "tasks"
 /** One change to one field or record: its state before and after (undefined: it didn't exist). */
 interface Diff {
   /** "row" (a block, by id), "field" (a day-level plan field), "entry", "lever-day", "habit", "rules". */
@@ -119,6 +119,11 @@ export function diffStreaks(before: Streaks, after: Streaks): Diff[] {
   return keyed("lever-day", before.levers.days, after.levers.days, (d) => d.date).concat(keyed("habit", before.habits, after.habits, (h) => h.name))
 }
 
+/** Tasks by number. A task that only changed place in its column isn't a change. */
+export function diffTasks<T extends { n: number }>(before: T[], after: T[]): Diff[] {
+  return keyed("task", before, after, (t) => `${t.n}`)
+}
+
 /** Rules are an ordered list where order matters, so a change logs the whole list. */
 export function diffRules(before: unknown[], after: unknown[]): Diff[] {
   return same(before, after) ? [] : [{ item: "rules", key: "all", before, after }]
@@ -203,5 +208,9 @@ export function describe(d: Diff): string {
   }
   if (d.item === "lever-day") return `close ${d.key}: ${t((d.before as { score?: number } | undefined)?.score)} → ${t((d.after as { score?: number } | undefined)?.score)}`
   if (d.item === "habit") return d.before === undefined ? `habit added: ${d.key}` : d.after === undefined ? `habit removed: ${d.key}` : `habit ${d.key} logged`
+  if (d.item === "task") {
+    const t = (d.after ?? d.before) as { title: string }
+    return `task ${d.key} ${d.before === undefined ? "added" : d.after === undefined ? "removed" : "changed"}: ${t.title}`
+  }
   return `${d.item} changed`
 }

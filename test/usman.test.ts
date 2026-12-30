@@ -32,7 +32,6 @@ function setup(columns = 140, rows = 45, plan?: Row[]) {
     clock: makeClock("2026-12-09T13:30"),
     config: TEST_CONFIG,
     fetchEvents: async () => fetched(),
-    fetchCards: async () => [{ number: 33, title: "Library Job", column: "Today" }],
     open: async (url) => {
       opened.push(url)
     },
@@ -97,14 +96,14 @@ test("lanes: Calculus in LEVERS and Biology Lecture in FIXED, each on its start 
 
 test("the lanes start scrolled to now when no block is current", () => {
   // 16:30 falls in the gap after Statistics (ends 15:50) and before Dinner (17:20).
-  const usman = createUsman({ dataDir: dataDir(), clock: makeClock("2026-12-09T16:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: dataDir(), clock: makeClock("2026-12-09T16:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   assert.ok(app.find("17:20 Dinner"), "the evening is in view")
   assert.ok(!app.find("00:00"), "midnight has scrolled off the top")
 })
 
 test("the lanes open on 07:00-23:00; the wheel and PgUp/PgDn scroll the rest of the day", () => {
-  const usman = createUsman({ dataDir: dataDir(), clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: dataDir(), clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys, mouse: { motion: false } })
   const axis = (hh: string) => app.screen().some((l) => l.startsWith(` ${hh}:00`) || l.includes(`── ${hh}:00`))
   assert.ok(axis("07") && axis("23"), "07:00 to 23:00 in view")
@@ -239,7 +238,7 @@ test("heat map shows the Dec 8 cell; habit streaks count Done, Partly breaks", (
   assert.ok(right.endsWith("■ ■ ·"), right)
 })
 
-test("keys: days, today, selection, o opens a card; v lists, no calendar dots", () => {
+test("keys: days, today, selection, o opens a card; V lists, no calendar dots", () => {
   const { app, opened } = setup()
   app.press("right")
   assert.ok(app.find("Thu Dec 10, 2026"))
@@ -248,7 +247,7 @@ test("keys: days, today, selection, o opens a card; v lists, no calendar dots", 
   // From Calculus, down reaches Statistics & Data, which has no card.
   app.press("down")
   app.press("o")
-  assert.ok(app.find("This block has no card."))
+  assert.ok(app.find("This block has no task."))
   assert.deepEqual(opened, [])
   // Up twice reaches Usman project, card 13.
   app.press("up")
@@ -256,7 +255,7 @@ test("keys: days, today, selection, o opens a card; v lists, no calendar dots", 
   assert.ok(app.find("Usman project  12:45-13:20"))
   app.press("o")
   assert.deepEqual(opened, ["https://cards.example.com/c/13"])
-  app.press("v")
+  app.press("V")
   assert.ok(app.find("12:45-13:20 "), "the list shows time ranges")
   assert.ok(!app.screen().some((l) => l.includes("●")), "no calendar dots")
 })
@@ -267,9 +266,6 @@ test("a failing CLI shows a footer notice and the app keeps running", async () =
     clock: makeClock("2026-12-09T13:30"),
     config: TEST_CONFIG,
     fetchEvents: async () => ({ events: [], sources: [], errors: ["HEY: timed out"] }),
-    fetchCards: async () => {
-      throw new Error("Fizzy: command not found")
-    },
     open: async () => {},
   })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
@@ -281,7 +277,6 @@ test("a failing CLI shows a footer notice and the app keeps running", async () =
   await new Promise((r) => setTimeout(r, 20))
   app.resize(140, 45)
   assert.ok(app.find("HEY: timed out. Showing cached events."))
-  assert.ok(app.find("Fizzy: command not found. Showing cached cards."))
   assert.ok(app.find("13:20 Calculus"), "the plan still shows")
 })
 
@@ -291,7 +286,7 @@ test("focus shows on dark and light terminals: lighter shade + bright bar on dar
     [undefined, SEL_BG_DARK, "#ffffff"], // unknown counts as dark
     ["#ffffff", SEL_BG, "#4750b0"],
   ] as const) {
-    const usman = createUsman({ dataDir: dataDir(), clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+    const usman = createUsman({ dataDir: dataDir(), clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
     const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys, background })
     // Lanes: from the current block, down to 14:30 Statistics & Data (an 80-minute block with a body).
     app.press("down")
@@ -300,7 +295,7 @@ test("focus shows on dark and light terminals: lighter shade + bright bar on dar
     assert.equal(app.cell(sys.x, sys.y + 1).text, "┃", `${background}: bright edge`)
     assert.equal(app.cell(sys.x, sys.y + 1).fg, bar)
     // List: the focused row is shaded and starts with a bar.
-    app.press("v")
+    app.press("V")
     const row = app.find("14:30-15:50")!
     assert.equal(app.cell(row.x - 1, row.y).text, "▌")
     assert.equal(app.cell(row.x - 1, row.y).fg, bar)
@@ -316,7 +311,7 @@ test("actual view: what you wrote is drawn over a guess that starts on the same 
     { start: "06:20", end: "06:38", title: "Mine", source: "you" },
     { start: "06:38", end: "06:47", title: "Guess", source: "aw" },
   ] }))
-  const usman = createUsman({ dataDir: dir, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: dir, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 60, view: usman.view, keys: usman.keys })
   app.press("a")
   for (let i = 0; i < 10; i++) app.press("pageup")

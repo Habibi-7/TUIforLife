@@ -18,34 +18,51 @@ const WINDOWS = {
   afk: [],
   web: [],
 }
-/** Each walk starts on fresh data. "=text" types it; "@a>b" clicks twice on the text a, b cells to its right. */
+/** Each walk starts on fresh data. "=text" types it; "@a>b" clicks twice on the text a, b cells to its right;
+ *  "%a>b>x,y" drags from there by x,y cells, and "%a>b>x,y!" gives up with Esc; "&a>b" right-clicks there, "#a>b" clicks, "~a>b" only points;
+ *  "^a>b" and "_a>b" turn the wheel up and down. A walk can start with "now=" and another time. */
 const WALKS: string[][] = [
   ["n", "=Call home", "tab", "=16:00-16:30", "tab", "right", "tab", "=Promised", "enter", "a", "a", "u"],
   ["n", "=Call home", "enter", "a", "e", "tab", "right", "enter", "x", "=No signal", "enter", "w", "=Busy", "enter", "x", "D", "u", "u"],
-  ["up", "l", "=12:50-13:10", "tab", "tab", "=Early", "enter", "a", "v", "a", "v", "w", "=Coffee", "enter", "d", "d"],
+  ["up", "l", "=12:50-13:10", "tab", "tab", "=Early", "enter", "a", "V", "a", "V", "w", "=Coffee", "enter", "d", "d"],
   ["l", "tab", "right", "enter", "l", "=nonsense", "enter", "=11:00-10:00", "enter", "escape"],
   ["up", "l", "tab", "left", "left", "enter", "a", "a", "down", "l", "up", "=", "enter", "a"],
   ["c", "n", "=Too tired", "enter", "u", "y", "u", "x", "enter", "space", "l", "enter", "c", "escape", "a"],
   ["up", "d", "a", "d", "a", ".", ",", "=", "-", "1", "2", "3", "4", "D", "u", "u", "u", "u", "u"],
   ["up", "l", "right", "=50", "up", "left", "down", "home", "up", "up", "end", "=n", "tab", "tab", "tab", "tab", "=9:05-10:15", "enter", "l", "=45m", "backspace", "=m", "enter", "n", "=Call", "tab", "=17:00", "down", "up", "enter"],
   ["m", "=Exam prep slips", "tab", "=Water the plants", "tab", "right", "enter", "s", "s", "a"],
-  ["?", "escape", "g", "g", "g", "g", "f", "f", "v", "up", "up", "up", "down", "pagedown", "pageup", "v", "o", "r"],
-  ["left", "c", "a", "v", "left", "n", "=Read", "right", "enter", "right", "right", "a", "n", "=Tomorrow", "enter", "e", "=+15", "enter", "d", "t"],
+  ["?", "escape", "g", "g", "g", "g", "f", "f", "V", "up", "up", "up", "down", "pagedown", "pageup", "V", "o", "r"],
+  ["left", "c", "a", "V", "left", "n", "=Read", "right", "enter", "right", "right", "a", "n", "=Tomorrow", "enter", "e", "=+15", "enter", "d", "t"],
+  ["%14:30>3>30,4", "u", "%14:30>3>0,2!", "%16:00>60>0,3", "=Reading", "enter", "&14:30>3", "down", "down", "enter", "escape", "&14:30>3", "D", "u"],
+  ["space", "down", "up", "up", "enter", "u", "space", "escape", "/", "=ma", "down", "backspace", "=qqq", "escape", "/", "=dec 8", "pagedown", "up", "enter", "space", "w", "escape", "V", "space", "x", "enter"],
+  ["#HABITS last>42", "u", "#HABITS last>40", "u", "#HABITS last>0", "down", "enter", "escape", "#HABITS last>0", "/", "escape", "~HABITS last>40", "~COMPOUNDING>8", "g", "^COMPOUNDING>12", "^COMPOUNDING>12", "%COMPOUNDING>20>-8,0", "G", "^COMPOUNDING>30", "z", "Z", "0", "g", "escape"],
+  ["now=2026-12-14T13:30", "g", "~COMPOUNDING>28", "g", "g", "G", "~LEVERS last>17", "#LEVERS last>17", "t", "0", "escape", "n", "^When>14", "_Lane>14", "escape"],
+  ["^ 14:00>2", "^ 14:00>2", "_ 14:00>2", "z", "Z", "0", ">", "<", "u", "u", "%14:30>3>0,1+", "u", "%COMPOUNDING>-2>-12,3", "~COMPOUNDING>-2", "#LEVERS>0"],
+  ["v", "down", "J", "K", "L", "u", "space", "u", "*", "u", "n", "=Call the bank #li", "tab", "=! fri", "enter", "=Half", "escape", "/", "=dana", "enter", "escape", "f", "f", "escape", "right", "right", "right", "left", "D", "u", "escape"],
+  ["v", "enter", "=A comment", "enter", "tab", "= now", "down", "right", "down", "=scho", "right", "down", "=fri", "tab", "tab", "space", "e", "= too", "enter", "K", "D", "a", "=Another", "enter", "enter", "=Draft", "escape", "p", "enter"],
+  ["v", "%Usman project>2>-24,2!", "%Usman project>2>-24,2", "u", "#Renew>2", "#Renew>2", "escape", "#Life>1", "f", "v", "f"],
   ["@12:45>7", "=+15", "enter", "a", "@15:00>40", "=Early start", "enter", "a"],
+  ["up", "up", "tab", "wait", "1", "wait", "2", "wait", "3", "wait", "4", "wait", "escape", "wait", "up", "wait", "x", "wait", "right", "x", "u", "wait", "%Blocked time>-3>12,-6", "wait", "0", "wait", "down", "down", "wait", "escape"],
+  ["W", "down", ".", "=", "shift+right", "x", "x", "u", "u", "D", "u", "n", "=Rea", "right", "tab", "enter", "%Reading>2>-14,3", "u", "%Reading>2>0,9!", "z", "Z", "0", "left", "n", "=Stretch", "enter", "d", "d", "#Mon 7>0", "W", "@Dinner>1", "W", "t", "]", "[", "enter"],
+  ["i", "=hello there", "ctrl+w", "ctrl+u", "right", "right", "tab", "tab", "escape", "ctrl+k", "%14:30 Stat>-1>24,3", "=call home at 4", "enter", "...", "u", "i", "up", "enter", "escape", "escape"],
 ]
+/** What asking gets back, whatever is asked: made up, so nothing leaves the machine. */
+const ANSWER = '{"say":"Added a call","ask":"","commands":[["add","2026-12-09","Call home","16:45-17:10"],["edit","2026-12-09","16:45","--lane","life"]]}'
 
 for (const [columns, rows] of [[140, 45], [100, 30]] as [number, number][])
-  for (const keys of WALKS) {
+  for (const walk of WALKS) {
+    const at = walk[0].startsWith("now=") ? walk[0].slice(4) : ""
+    const keys = at ? walk.slice(1) : walk
     const dataDir = mkdtempSync(join(tmpdir(), "usman-walk-"))
     cpSync(join(import.meta.dirname, "..", "examples", "data"), dataDir, { recursive: true })
     const usman = createUsman({
       dataDir,
       assetsDir: join(import.meta.dirname, "..", "assets"),
-      clock: makeClock("2026-12-09T13:30"),
+      clock: makeClock(at || "2026-12-09T13:30"),
       config: TEST_CONFIG,
       fetchEvents: async () => fetched([heyEvent(1, "Standup", "21:00", "21:30"), heyEvent(2, "Lunch", "17:05", "17:40")]),
-      fetchCards: quiet.fetchCards,
       fetchAw: async () => WINDOWS,
+      think: async () => ANSWER,
       open: async () => {},
     })
     const app = createTestApp({ columns, rows, view: usman.view, keys: usman.keys })
@@ -55,7 +72,15 @@ for (const [columns, rows] of [[140, 45], [100, 30]] as [number, number][])
     app.resize(columns, rows)
     show("start")
     for (const k of keys) {
-      if (k.length > 1 && k.startsWith("=")) app.type(k.slice(1))
+      if (k === "...") {
+        // An answer is on its way: let it come.
+        await new Promise<void>((r) => setTimeout(() => r(), 50))
+        app.frame.redraw()
+        show(k)
+        continue
+      }
+      if (k === "wait") for (let i = 0; i < 150; i++) app.advance(16)
+      else if (k.length > 1 && k.startsWith("=")) app.type(k.slice(1))
       else if (k.startsWith("@")) {
         const [what, right] = k.slice(1).split(">")
         const at = app.find(what)
@@ -63,6 +88,30 @@ for (const [columns, rows] of [[140, 45], [100, 30]] as [number, number][])
         const click: Key = { name: "mouse", text: "", ctrl: false, alt: false, shift: false, base: "", event: "press", alone: false, mouse: { action: "press", button: "left", x: at.x + Number(right), y: at.y } }
         for (let i = 0; i < 2; i++) usman.keys(click)
         app.resize(columns, rows)
+      } else if (/^[%&#~^_]./.test(k)) {
+        const [what, right, by] = k.slice(1).split(">")
+        const at = app.find(what)
+        // A narrow screen doesn't have room for the habits.
+        if (!at && what.startsWith("HABITS") && columns < 120) continue
+        if (!at) throw new Error(`walk: no "${what}" on the screen`)
+        // The terminal counts cells from 1.
+        const x = at.x + Number(right) + 1
+        const y = at.y + 1
+        // From a heading of the side panel, the pointer goes to what's under it.
+        const under = what === "HABITS last" ? 1 : (what === "COMPOUNDING" || what === "LEVERS last") && Number(right) > 0 ? 2 : 0
+        if (k.startsWith("&")) app.input(`\x1b[<2;${x};${y}M\x1b[<2;${x};${y}m`)
+        else if (k.startsWith("#")) app.input(`\x1b[<0;${x};${y}M\x1b[<0;${x};${y}m`)
+        else if (k.startsWith("~")) app.input(`\x1b[<35;${x};${y + under}M`)
+        else if (k.startsWith("^") || k.startsWith("_")) app.input(`\x1b[<${k.startsWith("^") ? 64 : 65};${x};${y + under}M`)
+        else {
+          const [dx, dy] = by.replace(/[!+]/, "").split(",").map(Number)
+          app.input(`\x1b[<0;${x};${y + under}M\x1b[<32;${x + dx};${y + under + dy}M`)
+          // "+" takes the rest of the day along.
+          if (by.endsWith("+")) app.press("space")
+          show(`${k} held`)
+          if (by.endsWith("!")) app.press("escape")
+          app.input(`\x1b[<0;${x + dx};${y + under + dy}m`)
+        }
       } else app.press(k)
       show(k)
     }

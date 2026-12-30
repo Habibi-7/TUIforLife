@@ -86,7 +86,7 @@ test("plan edit: a new time on a calendar block marks it moved; --clear moved ha
 
 test("dashboard: e opens the form on its time, Enter saves, Esc cancels; a double-click opens it too", () => {
   const d = dir()
-  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), fetchCards: async () => [], open: async () => {} })
+  const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   const biology = () => readPlan(d, "2026-12-09")!.rows.find((r) => r.title === "Biology Lecture")!
   // Select Biology Lecture (10:00) with the arrows, from Calculus (13:20, current).

@@ -11,9 +11,12 @@ import { runApp } from "tui"
 import { fetchAw, fetchAwSync } from "./src/aw.ts"
 import { runCli } from "./src/cli.ts"
 import { applyConfig, type Config, defaultConfig, readConfig } from "./src/config.ts"
+import { followPlaying } from "./src/connect-music.ts"
 import { makeClock } from "./src/model.ts"
-import { fetchCards, fetchEvents, fetchEventsSync, openUrl } from "./src/sources.ts"
+import { fetchEvents, fetchEventsSync, openUrl } from "./src/sources.ts"
 import { findDataDir } from "./src/store.ts"
+import { createThinker } from "./src/think.ts"
+import { addTraces } from "./src/traces.ts"
 import { createUsman } from "./src/view.ts"
 
 const home = findDataDir({
@@ -72,19 +75,31 @@ const usman = createUsman({
   config,
   configError,
   fetchEvents: (ymd) => fetchEvents(config, ymd),
-  fetchCards: () => fetchCards(config),
   fetchAw,
+  think: config.ai.on ? createThinker({ bin: config.ai.bin ?? "claude", model: config.ai.model }) : null,
   open: openUrl,
   writeCache: true,
 })
-// The wheel scrolls the lanes (clicks and the wheel only; Shift- or Option-drag still selects text).
-const app = runApp({ view: usman.view, keys: usman.keys, mouse: { motion: false } })
+// The mouse with its motion: blocks are dragged, and the menu follows the pointer. Shift- or Option-drag still selects text.
+const app = runApp({ view: usman.view, keys: usman.keys, mouse: true })
 // Redraw every second: the clock ticks, and files an agent changed are re-read.
-// Every 5 minutes it also fetches the calendars and cards again, and a fetch brings the day's plan up to date.
+// Every 5 minutes it also fetches the calendars again, and a fetch brings the day's plan up to date.
 const tick = setInterval(() => {
   usman.tick()
   app.redraw()
 }, 1000)
+// What the Mac's Music and Spotify apps play, asked every 20 seconds, only when turned on.
+const music = config.playing && process.platform === "darwin" ? followPlaying((t) => {
+  try {
+    addTraces(dataDir, [t])
+  } catch {
+    // A broken traces file is shown where the layers are; a song isn't worth stopping for.
+  }
+}) : null
+if (music) void music.poll()
+const listen = setInterval(() => {
+  if (music) void music.poll()
+}, 20000)
 usman.start(
   () => app.redraw(),
   () => {
@@ -94,4 +109,6 @@ usman.start(
 )
 await app.done()
 clearInterval(tick)
+clearInterval(listen)
+if (music) music.stop()
 process.exit(0)

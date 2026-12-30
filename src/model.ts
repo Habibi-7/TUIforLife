@@ -108,11 +108,6 @@ export interface CalEvent {
   ends_at: string
   calendar: { id: string; name: string }
 }
-export interface FizzyCard {
-  number: number
-  title: string
-  column: string
-}
 export type Result = "Done" | "Partly" | "No"
 export interface LeverDay {
   date: string

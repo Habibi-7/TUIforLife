@@ -7,6 +7,8 @@ const LANE_OF: Record<Kind, LaneId> = { fixed: "FIXED", lever: "LEVERS", habit: 
 const ORDER: LaneId[] = ["FIXED", "LEVERS", "HABITS", "LIFE", "ACTUAL"]
 /** Minutes per screen row, finest first. */
 const SCALES = [10, 15, 20, 30]
+/** The same, for zooming by hand: from a closer look to the whole day at a glance. */
+export const ZOOMS = [5, 10, 15, 20, 30, 60]
 /** The part of the day the lanes open on and size their scale to; the rest is a scroll away. */
 export const VIEW_FROM = 7 * 60
 const VIEW_TO = 23 * 60
@@ -34,7 +36,8 @@ export interface DayGrid {
   placed: Placed[]
 }
 
-const laneOf = (row: Row): LaneId => LANE_OF[row.kind] || "LIFE"
+/** The lane a block sits in. */
+export const laneOf = (row: Row): LaneId => LANE_OF[row.kind] || "LIFE"
 
 /** The grid row a time falls in. */
 export const rowAt = (g: { from: number; scale: number }, min: number) => Math.floor((min - g.from) / g.scale)
@@ -43,9 +46,9 @@ export const rowAt = (g: { from: number; scale: number }, min: number) => Math.f
  * Lays a day's rows out in lanes. `rows` must be sorted. The scale is the finest of SCALES that
  * fits 07:00-23:00 in `avail` rows, else the coarsest; the grid itself always runs midnight to
  * midnight. Where two blocks in a lane would share a row, the earlier one's tail is trimmed or the
- * later one is pushed down, so no block is ever hidden.
+ * later one is pushed down, so no block is ever hidden. `zoom` sets the scale instead.
  */
-export function layDay(rows: Row[], avail: number): DayGrid {
+export function layDay(rows: Row[], avail: number, zoom: number | null = null): DayGrid {
   const used = new Set<LaneId>(rows.map(laneOf))
   if (rows.some((r) => r.actual)) used.add("ACTUAL")
   const lanes = ORDER.filter((l) => used.has(l))
@@ -53,7 +56,7 @@ export function layDay(rows: Row[], avail: number): DayGrid {
   const from = 0
   const to = 24 * 60
   if (!rows.length) return { lanes, from, to, scale: 30, height: Math.ceil((to - from) / 30), placed: [] }
-  const scale = SCALES.find((s) => Math.ceil((VIEW_TO - VIEW_FROM) / s) <= avail) ?? SCALES[SCALES.length - 1]
+  const scale = zoom ?? SCALES.find((s) => Math.ceil((VIEW_TO - VIEW_FROM) / s) <= avail) ?? SCALES[SCALES.length - 1]
   const g = { from, scale }
   const next: number[] = lanes.map(() => 0)
   const placed: Placed[] = []

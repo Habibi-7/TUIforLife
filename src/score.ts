@@ -38,7 +38,7 @@ function leversNow(d: DayMarks, verdicts: Verdict[]): LeversNow | null {
 }
 
 /** Whether a block is this habit: the same card, or a habit block with the same name. */
-const isHabit = (h: Habit, r: Row) => (h.card !== undefined && r.card === h.card) || (r.kind === "habit" && nameOf(r.title) === nameOf(h.name))
+export const isHabit = (h: Habit, r: Row) => (h.card !== undefined && r.card === h.card) || (r.kind === "habit" && nameOf(r.title) === nameOf(h.name))
 
 /** A habit's day from its blocks: Done if any is done, skipped if all were skipped, else No; null when not planned or still to come. */
 function habitMark(h: Habit, d: DayMarks, now: Wall, verdicts: Verdict[] = judge(d, now)): Result | "skipped" | null {
