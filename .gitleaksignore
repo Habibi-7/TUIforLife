@@ -1,0 +1,3 @@
+# The made-up Last.fm key in the tests (0123456789abcdef twice), not a real one.
+42654ad2579c72ea0b9a7d3a23e6fc2aa621fdbe:test/connect-watch.test.ts:generic-api-key:125
+8a7b668c7cea883549f95b899d6fe0e7294b84a8:test/connect.test.ts:generic-api-key:26
