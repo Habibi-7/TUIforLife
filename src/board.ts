@@ -3,26 +3,30 @@
 import { existsSync, statSync } from "node:fs"
 import { createDrag, createTransition, type DragSample, type Frame, type Key, paint, type Rect, text, truncate, widthOf } from "tui"
 import { type Card, createCard } from "./board-card.ts"
+import { createPicker, type Pick, type Picker } from "./board-plan.ts"
 import { boxOf, drawLine, type Line, lineOf, seg, type Seg, type TextBox, textLines, typeIn } from "./board-text.ts"
-import { hm, type Kind, toMin, type Wall, zoned } from "./model.ts"
-import type { Host, Part, Thing } from "./part.ts"
+import { type CalEvent, hm, type Kind, nameOf, type Row, toMin, type Wall, zoned } from "./model.ts"
+import { hintsFor } from "./keys.ts"
+import type { Host, Hours, Part, PartMenu, Thing } from "./part.ts"
 import { loadCache } from "./sources.ts"
-import { dirStamp, everyBlock } from "./store.ts"
+import { dirStamp, everyBlock, loadPlan } from "./store.ts"
 import { by } from "./log.ts"
 import { type Column, COLUMNS, noTasks, readTasks, type Task, type Tasks, tasksPath, writeTasks } from "./tasks.ts"
 import { addTask, changeTask, COLUMN_NAMES, dueWord, inColumn, instantOf, matches, moveTask, type Quick, quick, projectsOf, removeTask, toggleDone } from "./tasks-edit.ts"
 import { addDays } from "./model.ts"
+import { addBlock } from "./week-move.ts"
 import { isLight, LAV, NOWHERE, RED, S, SEL_BG, SEL_BG_DARK, SEL_MARK_DARK, SEL_MARK_LIGHT, TXT, within } from "./theme.ts"
 
 export interface Board extends Part {
-  /** Opens one task's card. */
-  open: (n: number) => void
+  /** Opens one task's card. With `back`, closing it goes back to the day it was opened from. */
+  open: (n: number, back?: boolean) => void
   /** Doing and next, small, for the dashboard's side panel. */
   drawSide: (frame: Frame, r: Rect) => void
 }
 
 const DONE = COLUMNS.indexOf("done")
-const LATER = COLUMNS.indexOf("later")
+const TODAY = COLUMNS.indexOf("today")
+const DOING = COLUMNS.indexOf("in-progress")
 /** How long a done card stays on the board, and how far ahead the plan is searched. */
 const DONE_DAYS = 14
 const AHEAD = 14
@@ -107,13 +111,14 @@ interface Held {
 }
 
 export function createBoard(host: Host): Board {
-  let view: View = { key: "", tasks: noTasks(), error: "", projects: [], cards: [[], [], [], [], []], older: 0 }
+  let view: View = { key: "", tasks: noTasks(), error: "", projects: [], cards: COLUMNS.map((): Task[] => []), older: 0 }
   let planned = { key: "", by: new Map<number, Planned[]>() }
   /** The picked column and card (0 is none), and its place in the column for when the card goes away. */
   const sel = { col: -1, n: 0, at: 0 }
-  const scroll = [0, 0, 0, 0, 0]
-  const most = [0, 0, 0, 0, 0]
-  let laterOpen = false
+  const scroll = COLUMNS.map((): number => 0)
+  const most = COLUMNS.map((): number => 0)
+  /** The two columns that are open, the one used longest ago first. The rest stand folded at their places. */
+  let open: [number, number] = [TODAY, DOING]
   let project = ""
   let filter = ""
   let finding: TextBox | null = null
@@ -121,6 +126,8 @@ export function createBoard(host: Host): Board {
   /** A new card's line left unfinished: it's there again next time. */
   let unsent = ""
   let held: Held | null = null
+  /** The card a block on the day opened: closing it goes back there. 0 for none. */
+  let backFrom = 0
   let follow = false
   /** The card the button is down on, where it was, and whether letting go opens it. */
   let pressed: { n: number; x: number; y: number; open: boolean } | null = null
@@ -193,10 +200,11 @@ export function createBoard(host: Host): Board {
     const v = load()
     if (sel.col < 0) {
       // First time: what's being worked on, else the first column with anything.
-      const first = [COLUMNS.indexOf("doing"), 1, 0].find((c) => v.cards[c].length > 0) ?? 0
+      const first = [DOING, TODAY].find((c) => v.cards[c].length > 0) ?? TODAY
       sel.col = first
       sel.n = v.cards[first][0]?.n ?? 0
       sel.at = 0
+      unfold(first)
     }
     let i = v.cards[sel.col].findIndex((t) => t.n === sel.n)
     if (i < 0 && sel.n && pick(sel.n)) return v.cards[sel.col][sel.at]
@@ -207,6 +215,11 @@ export function createBoard(host: Host): Board {
     sel.at = i
     return v.cards[sel.col][i] ?? null
   }
+  /** Opens a column. Two are open at a time, so the one used longest ago folds. */
+  function unfold(col: number): void {
+    if (open[1] === col) return
+    open = [open[1], col]
+  }
   function pick(n: number): boolean {
     const v = load()
     for (let c = 0; c < COLUMNS.length; c++) {
@@ -215,7 +228,7 @@ export function createBoard(host: Host): Board {
       sel.col = c
       sel.n = n
       sel.at = i
-      if (c === LATER) laterOpen = true
+      unfold(c)
       follow = true
       return true
     }
@@ -224,8 +237,7 @@ export function createBoard(host: Host): Board {
   function goColumn(by: number): void {
     const to = Math.max(0, Math.min(COLUMNS.length - 1, sel.col + by))
     if (to === sel.col) return
-    if (sel.col === LATER) laterOpen = false
-    if (to === LATER) laterOpen = true
+    unfold(to)
     // The card at about the same height on the screen, so the eye moves straight across.
     const from = shown.find((s) => s.n === sel.n)
     const near = from ? shown.filter((s) => s.col === to).sort((a, b) => Math.abs(a.y - from.y) - Math.abs(b.y - from.y))[0] : undefined
@@ -269,7 +281,7 @@ export function createBoard(host: Host): Board {
     // The next card takes its place under the cursor, so a few can be ticked off in a row.
     const was = sel.n
     sel.n = 0
-    if (!change((x) => toggleDone(x, t.n, at()), t.column === "done" ? `Back in Next: ${t.title}` : `Done: ${t.title}`)) sel.n = was
+    if (!change((x) => toggleDone(x, t.n, at()), t.column === "done" ? `Back in Today: ${t.title}` : `Done: ${t.title}`)) sel.n = was
     glowing = t.n
     glow.set(0)
     glow.to(1)
@@ -289,9 +301,50 @@ export function createBoard(host: Host): Board {
     const t = taskOfNumber(n)
     if (!t) return
     const kind: Kind = /^habits?$/i.test(t.project ?? "") ? "habit" : t.star ? "lever" : "open"
-    host.planTask(t.title, t.n, kind)
+    picker.open(n, t.title, kind, lastLength(n, t.title))
   }
+  /** How long a task's last block is, found by its number, else by its name; half an hour when it never had one. */
+  function lastLength(n: number, title: string): number {
+    const today = host.clock().ymd
+    const all = everyBlock(host.dataDir, today, today, events())
+    const own = all.filter((b) => b.row.card === n)
+    const from = own.length ? own : all.filter((b) => nameOf(b.row.title) === nameOf(title))
+    let last = ""
+    let minutes = 30
+    for (const b of from) {
+      const at = `${b.day} ${b.row.start}`
+      if (at <= last) continue
+      last = at
+      minutes = toMin(b.row.end) - toMin(b.row.start)
+    }
+    return minutes
+  }
+  /** The calendar's events as last saved, read once per change of the files. */
+  let calendar = { key: "", events: [] as CalEvent[] }
+  function events(): CalEvent[] {
+    const key = `${dirStamp(host.dataDir)}`
+    if (key !== calendar.key) calendar = { key, events: loadCache(host.dataDir).calendar.events }
+    return calendar.events
+  }
+  const plannedWords = (n: number): string => {
+    const p = planOfTask(n)
+    return p ? `${dueWord(p.day, host.clock().ymd)} ${p.start}-${p.end}` : ""
+  }
+  const picker: Picker = createPicker({
+    clock: host.clock,
+    // A plan that can't be read says so when it's saved to.
+    rows: (ymd: string): Row[] => loadPlan(host.dataDir, ymd, events()).plan.rows,
+    planned: plannedWords,
+    save: (p: Pick): boolean => {
+      const end = p.start + p.minutes
+      return host.change(() => {
+        addBlock(host.dataDir, p.day, p.title, p.kind, p.start, end, events(), by("you"), p.n)
+        return `Planned: ${p.title}, ${dueWord(p.day, host.clock().ymd)} ${hm(p.start)}-${hm(end)}. u takes it back.`
+      })
+    },
+  })
   function openCard(n: number): void {
+    backFrom = 0
     // Something hidden by the filter can still be asked for by number.
     if (!pick(n)) {
       if (!taskOfNumber(n)) return
@@ -308,25 +361,28 @@ export function createBoard(host: Host): Board {
     clock: host.clock,
     at,
     projects: () => load().projects,
-    planned: (n: number): string => {
-      const p = planOfTask(n)
-      return p ? `${dueWord(p.day, host.clock().ymd)} ${p.start}-${p.end}` : ""
-    },
+    planned: plannedWords,
     bg: () => bg,
     say: host.say,
-    plan: (n: number): void => {
+    plan,
+    goPlanned: (n: number): void => {
       const p = planOfTask(n)
       if (p) host.goBlock(p.day, p.block)
       else plan(n)
     },
     star,
-    close: () => card.shut(),
+    close: () => {
+      const back = backFrom !== 0 && card.shown() === backFrom
+      backFrom = 0
+      card.shut()
+      if (back) host.close()
+    },
   })
 
   // ---------- adding ----------
   function startAdding(col: number): void {
-    sel.col = col === DONE ? 0 : col
-    if (sel.col === LATER) laterOpen = true
+    sel.col = col === DONE ? TODAY : col
+    unfold(sel.col)
     filter = ""
     scroll[sel.col] = 0
     adding = { col: sel.col, box: boxOf(unsent, false, false) }
@@ -373,12 +429,15 @@ export function createBoard(host: Host): Board {
       return true
     }
     if (key.name === "tab") {
-      // Finishes a project's name.
+      // Finishes a project's name that was begun, else goes through your projects, and then none.
       const known = completion(a.box.value)
-      if (known) {
-        a.box.value = `${a.box.value.slice(0, a.box.value.lastIndexOf("#") + 1)}${known.replace(/\s+/g, "-")} `
-        a.box.cursor = a.box.value.length
-      }
+      const all = load().projects
+      const now = parsed(a.box.value).project
+      const i = now ? all.indexOf(now) : -1
+      const to = known || (all[key.shift ? (i < 0 ? all.length - 1 : i - 1) : i + 1] ?? "")
+      const rest = a.box.value.replace(/(^|\s)#[^\s#]*/g, "").trimEnd()
+      a.box.value = to ? `${rest}${rest ? " " : ""}#${to.replace(/\s+/g, "-")} ` : rest
+      a.box.cursor = a.box.value.length
       return true
     }
     return typeIn(a.box, key, 1000)
@@ -499,9 +558,9 @@ export function createBoard(host: Host): Board {
   })
 
   function drawHead(frame: Frame, r: Rect, v: View): void {
-    const open = v.tasks.tasks.filter((t) => t.column !== "done" && t.column !== "later").length
+    const left = v.tasks.tasks.filter((t) => t.column !== "done" && t.column !== "not-now" && t.column !== "maybe").length
     let x = text(frame, r.x + 2, r.y, "Tasks", S.title, r)
-    x = text(frame, x + 2, r.y, `${open} open`, S.faint, r) + 4
+    x = text(frame, x + 2, r.y, `${left} to do`, S.faint, r) + 4
     // The filter, on the right; the projects take what's left.
     const fits = v.cards.reduce((n, c) => n + c.length, 0)
     const found = `${fits} found`
@@ -546,13 +605,12 @@ export function createBoard(host: Host): Board {
     if (p.folded) {
       text(frame, p.x + 2, p.top - 2, count, lit ? S.score : S.faint, clip)
       text(frame, p.x, p.top - 1, "─".repeat(p.w), rule, clip)
-      "LATER".split("").forEach((c, i) => text(frame, p.x + 2, p.top + i, c, lit ? S.score : S.lane, clip))
-      for (let y = p.top - 2; y < p.top + p.rows; y++) spots.push({ x: p.x, y, columns: p.w, act: "later", arg: LATER })
+      COLUMN_NAMES[COLUMNS[p.col]].toUpperCase().split("").forEach((c, i) => text(frame, p.x + 2, p.top + i, c, lit ? S.score : S.lane, clip))
+      for (let y = p.top - 2; y < p.top + p.rows; y++) spots.push({ x: p.x, y, columns: p.w, act: "open", arg: p.col })
       return
     }
     const hx = text(frame, p.x + 2, p.top - 2, COLUMN_NAMES[COLUMNS[p.col]].toUpperCase(), lit ? S.score : S.section, clip)
     text(frame, hx + 2, p.top - 2, count, S.faint, clip)
-    if (p.col === LATER) spots.push({ x: p.x, y: p.top - 2, columns: p.w - 4, act: "fold", arg: LATER })
     if (p.col !== DONE) {
       text(frame, p.x + p.w - 2, p.top - 2, "+", lit ? S.score : S.secondary, clip)
       spots.push({ x: p.x + p.w - 4, y: p.top - 2, columns: 4, act: "add", arg: p.col })
@@ -581,7 +639,7 @@ export function createBoard(host: Host): Board {
       })
       if (!b.value) text(frame, x, top, "What needs doing?", { fg: TXT.secondary, bg }, clip)
       let cx = x
-      if (!chips.length && !completion(b.value)) text(frame, cx, top + typed.length, truncate("#project  !  fri", w), { fg: TXT.secondary, bg }, clip)
+      if (!chips.length && !completion(b.value)) text(frame, cx, top + typed.length, truncate(load().projects.length ? "tab: project   !: star   fri: due then" : "#name: project   !: star   fri: due then", w), { fg: TXT.secondary, bg }, clip)
       const whole = completion(b.value)
       if (whole) chips.push([`tab ${whole}`, { fg: TXT.secondary }])
       for (const [s, style] of chips) cx = text(frame, cx, top + typed.length, s, { ...style, bg }, clip) + 2
@@ -687,12 +745,12 @@ export function createBoard(host: Host): Board {
       return
     }
     const gap = r.columns < 112 ? 2 : 3
-    const full = laterOpen ? COLUMNS.length : COLUMNS.length - 1
-    const strip = laterOpen ? 0 : STRIP + gap
-    const w = Math.floor((r.columns - strip - gap * (full - 1)) / full)
+    const w = Math.floor((r.columns - (COLUMNS.length - 2) * STRIP - (COLUMNS.length - 1) * gap) / 2)
+    let px = r.x
     COLUMNS.forEach((_c, i) => {
-      const folded = i === LATER && !laterOpen
-      places.push({ col: i, x: folded ? r.x + r.columns - STRIP : r.x + i * (w + gap), w: folded ? STRIP : w, top: r.y + 4, rows: Math.max(0, r.rows - 4), folded })
+      const folded = !open.includes(i)
+      places.push({ col: i, x: px, w: folded ? STRIP : w, top: r.y + 4, rows: Math.max(0, r.rows - 4), folded })
+      px += (folded ? STRIP : w) + gap
     })
     const h = held
     if (h) edgeScroll(frame, h)
@@ -718,6 +776,12 @@ export function createBoard(host: Host): Board {
       card.draw(frame, panel)
       if (!card.shown()) panel = NOWHERE
     }
+    const planning = picker.shown()
+    if (!planning) return
+    // The task can go away while its time is being picked.
+    if (!taskOfNumber(planning)) return picker.close()
+    const from = shown.find((s) => s.n === planning)
+    picker.draw(frame, r, card.shown() ? { x: panel.x, y: panel.y + 3, columns: panel.columns, rows: 1 } : from ? { x: from.x, y: from.y, columns: from.columns, rows: from.rows } : { x: r.x, y: r.y + 3, columns: 0, rows: 1 })
   }
   /** A card held at a column's top or bottom edge scrolls it, for as long as it stays there. */
   function edgeScroll(frame: Frame, h: Held): void {
@@ -781,14 +845,11 @@ export function createBoard(host: Host): Board {
       if (s.act === "add") startAdding(s.arg)
       else if (s.act === "find") finding = boxOf(filter, false, false)
       else if (s.act === "project") project = s.arg ? load().projects[s.arg - 1] : ""
-      else if (s.act === "later") {
-        laterOpen = true
-        sel.col = LATER
+      else if (s.act === "open") {
+        unfold(s.arg)
+        sel.col = s.arg
         sel.at = 0
-        sel.n = load().cards[LATER][0]?.n ?? 0
-      } else if (s.act === "fold") {
-        laterOpen = false
-        if (sel.col === LATER) goColumn(-1)
+        sel.n = load().cards[s.arg][0]?.n ?? 0
       }
       return true
     }
@@ -802,6 +863,7 @@ export function createBoard(host: Host): Board {
   }
 
   function keys(key: Key, frame: Frame): boolean {
+    if (picker.shown()) return picker.keys(key)
     if (key.name === "mouse") return mouse(key, frame)
     if (held) return true
     if (card.shown()) return card.keys(key, frame)
@@ -846,8 +908,8 @@ export function createBoard(host: Host): Board {
       if (t) shift(t, -1)
     } else if (ch === "J" || (key.name === "down" && moving)) {
       if (t) shift(t, 1)
-    } else if (key.name === "left" || ch === "h") goColumn(-1)
-    else if (key.name === "right" || ch === "l") goColumn(1)
+    } else if (key.name === "left") goColumn(-1)
+    else if (key.name === "right") goColumn(1)
     else if (key.name === "up" || ch === "k") goRow(sel.at - 1)
     else if (key.name === "down" || ch === "j") goRow(sel.at + 1)
     else if (key.name === "home") goRow(0)
@@ -857,11 +919,11 @@ export function createBoard(host: Host): Board {
     else if (ch === "/") finding = boxOf(filter, false, false)
     else if (ch === "f") cycle()
     else if (!t) return false
-    else if (key.name === "enter" || ch === "e" || ch === "o") openCard(t.n)
-    else if (ch === " " || ch === "d") finish(t)
+    else if (key.name === "enter" || ch === "e") openCard(t.n)
+    else if (ch === "d") finish(t)
     else if (ch === "*") star(t.n)
     else if (ch === "p") plan(t.n)
-    else if (ch === "D" || key.name === "delete") remove(t)
+    else if (ch === "D" || key.name === "delete" || key.name === "backspace") remove(t)
     else return false
     return true
   }
@@ -887,7 +949,11 @@ export function createBoard(host: Host): Board {
   }
 
   return {
-    open: openCard,
+    open: (n: number, back = false): void => {
+      picker.close()
+      openCard(n)
+      backFrom = back ? n : 0
+    },
     drawSide: (frame: Frame, r: Rect): void => {
       if (r.columns < 12 || r.rows < 1) return
       text(frame, r.x, r.y, "TASKS", S.lane, r)
@@ -897,22 +963,22 @@ export function createBoard(host: Host): Board {
         return
       }
       // The whole board, whatever it's filtered to over there.
-      const doing = inColumn(v.tasks.tasks, "doing")
-      const next = inColumn(v.tasks.tasks, "next")
+      const doing = inColumn(v.tasks.tasks, "in-progress")
+      const next = inColumn(v.tasks.tasks, "today")
       if (!doing.length && !next.length) {
-        text(frame, r.x, r.y + 2, truncate("Nothing in Doing or Next. v opens the board.", r.columns), S.faint, r)
+        text(frame, r.x, r.y + 2, truncate("Nothing in progress or for today. v opens the board.", r.columns), S.faint, r)
         return
       }
       const top = r.y + (r.rows > 12 ? 2 : 1)
       const rows = r.y + r.rows - top
       if (r.columns >= 76) {
         const w = Math.floor((r.columns - 4) / 2)
-        sideGroup(frame, { x: r.x, y: top, columns: w, rows }, "Doing", doing)
-        sideGroup(frame, { x: r.x + w + 4, y: top, columns: w, rows }, "Next", next)
+        sideGroup(frame, { x: r.x, y: top, columns: w, rows }, "In progress", doing)
+        sideGroup(frame, { x: r.x + w + 4, y: top, columns: w, rows }, "Today", next)
         return
       }
-      const used = sideGroup(frame, { x: r.x, y: top, columns: r.columns, rows: Math.min(rows, Math.max(rows - next.length - 2, Math.ceil(rows / 2))) }, "Doing", doing)
-      if (rows - used - 1 > 1) sideGroup(frame, { x: r.x, y: top + used + 1, columns: r.columns, rows: rows - used - 1 }, "Next", next)
+      const used = sideGroup(frame, { x: r.x, y: top, columns: r.columns, rows: Math.min(rows, Math.max(rows - next.length - 2, Math.ceil(rows / 2))) }, "In progress", doing)
+      if (rows - used - 1 > 1) sideGroup(frame, { x: r.x, y: top + used + 1, columns: r.columns, rows: rows - used - 1 }, "Today", next)
     },
     draw,
     keys,
@@ -929,13 +995,25 @@ export function createBoard(host: Host): Board {
       }
       return out
     },
+    hours: (): Hours[] => [],
+    menu: (): PartMenu | null => {
+      const inCard = card.shown() ? card.menu() : null
+      if (inCard) return inCard
+      const t = picked()
+      if (!t) return null
+      const s = shown.find((x) => x.n === t.n)
+      const lines: [string, string][] = [["e", "Open it"], ["d", t.column === "done" ? "Not done after all" : "Done"], ["p", "Plan it"], ["*", t.star ? "Take the star off" : "Star it"], ["L", "Move it a column right"], ["H", "Move it a column left"], ["D", "Delete it"]]
+      return { title: t.title, lines, x: (s ? s.x : area.x) + 4, y: (s ? s.y : area.y) + 1 }
+    },
     hints: (): [string, string][] => {
       if (held) return [["let go", "put it here"], ["esc", "leave it as it was"]]
+      if (picker.shown()) return picker.hints()
       if (card.shown()) return card.hints()
-      if (adding) return [["⏎", "add it"], ["#", "project"], ["!", "star"], ["fri", "due, at the end"], ["tab", "finish the project"], ["esc", "stop"]]
+      if (adding) return [["⏎", "add it"], ...(completion(adding.box.value) ? [["tab", `finish #${completion(adding.box.value)}`] as [string, string]] : load().projects.length ? [["tab", "next project"] as [string, string]] : []), ["#", "project by name"], ["!", "star"], ["fri", "due, at the end"], ["esc", "stop"]]
       if (finding) return [["⏎", "keep it"], ["esc", "show everything"]]
-      return [["⏎", "open"], ["n", "new"], ["space", "done"], ["HJKL", "move"], ["p", "plan"], ["*", "star"], ["/", "find"], ["f", "project"], ["D", "delete"], ["u", "undo"], ["esc", filter || project ? "show everything" : "back"]]
+      return hintsFor("↑↓", "←→", "space", "⇧+arrows", "i", "⏎", "n", "d", "p", "*", "/", "f", "D", "u", "esc", "?")
     },
-    typing: (): boolean => adding !== null || finding !== null || card.typing(),
+    typing: (): boolean => picker.shown() > 0 || adding !== null || finding !== null || card.typing(),
+    busy: (): boolean => held !== null || picker.shown() > 0 || adding !== null || finding !== null || card.typing(),
   }
 }

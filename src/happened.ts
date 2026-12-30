@@ -3,7 +3,7 @@
 //   2. what the computer clearly saw: windows naming the block for at least half its length;
 //   3. what it usually is: the same block, with you in the same place, confirmed three times running
 //      (away from the computer for a run, in an app no other block uses).
-// Anything else past its end is a question ("ask"), never a silent no: c on the dashboard asks them.
+// Anything else past its end is a question ("ask"), never a silent no: agents read it. The dashboard shows no sign for it, and the score counts it as not done.
 import { blockKey, hm, nameOf, type Row, toMin, type Wall } from "./model.ts"
 import { words } from "./aw.ts"
 import type { Actual, SeenFile } from "./store.ts"
@@ -142,5 +142,3 @@ export function learn(d: DayMarks, verdicts: Verdict[], trust: Trust): void {
     trust.set(k, list)
   })
 }
-/** Whether a block is worth asking about: the lanes that count. */
-export const counts = (r: Row): boolean => r.kind === "lever" || r.kind === "habit"

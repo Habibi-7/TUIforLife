@@ -1,5 +1,6 @@
-// Music: what Last.fm recorded (Spotify and Apple Music can both send plays there), and what the
-// Music and Spotify apps on this Mac are playing now.
+// Music: what Last.fm recorded (Spotify and Apple Music can both send plays there), and what this
+// Mac is playing now: in a browser (YouTube, YouTube Music), Spotify or Music.
+import { cleanTitle } from "./aw.ts"
 import { type AsyncRunner, dayOf, isMissing, isoOf, line, type Runner, runProgramAsync, wallToMs } from "./connect-common.ts"
 import { addDays } from "./model.ts"
 import { DataError } from "./store.ts"
@@ -103,7 +104,7 @@ export function fetchPlays(l: LastFm, ymd: string, run: Runner): Trace[] {
 
 // ---------- what's playing on this Mac ----------
 export interface Song {
-  /** "Music" or "Spotify". */
+  /** "Music" or "Spotify", or the id of the app the Mac says is playing. */
   app: string
   title: string
   artist: string
@@ -139,8 +140,55 @@ const script = (id: string): string =>
     `return ""`,
   ].join("\n")
 
-/** What the Music or Spotify app is playing, or null. Only an app that's already open is asked; none is ever opened. */
+// What the Mac shows in Control Center as playing, whichever app it is. It needs no permission. The
+// position is from when the song last started or jumped, so the time since is added.
+const PLAYING = `
+ObjC.import("Foundation")
+$.NSBundle.bundleWithPath("/System/Library/PrivateFrameworks/MediaRemote.framework/").load
+const R = $.NSClassFromString("MRNowPlayingRequest")
+let out = ""
+if (R && R.localIsPlaying) {
+  const d = ObjC.deepUnwrap(R.localNowPlayingItem.nowPlayingInfo) || {}
+  const get = (k) => d["kMRMediaRemoteNowPlayingInfo" + k]
+  const since = get("Timestamp") ? (Date.now() - new Date(get("Timestamp")).getTime()) / 1000 : 0
+  const at = (Number(get("ElapsedTime")) || 0) + Math.max(0, since)
+  out = [ObjC.unwrap(R.localNowPlayingPlayerPath.client.bundleIdentifier), get("Title"), get("Artist"), get("Album"), get("Duration"), at].map((x) => String(x === undefined || x === null ? "" : x).replace(/[\\x00-\\x1f]/g, " ")).join("\\x1f")
+}
+out`
+
+/** Words that say a video is music. */
+const MUSICAL = /\b(official (music )?(video|audio|visuali[sz]er)|lyrics?|lyric video|music video|audio|remix|feat\.?|ft\.?|live (at|in|from|session)|acoustic|cover|instrumental|karaoke|lo-?fi|playlist|mixtape|mix|ost|soundtrack|full album|album|ep|beats|song|music|piano|guitar|jazz|dj set)\b/i
+/** Channels that only hold music: "Mara Lind - Topic" is made by YouTube, "…VEVO" by the labels. */
+const MUSIC_CHANNEL = / - topic$|vevo$|\b(records|music)$/i
+const NOT_MUSIC = ["com.apple.podcasts", "com.apple.TV", "com.apple.QuickTimePlayerX", "com.apple.iBooksX"]
+/**
+ * What the Mac says is playing, as a song; null when it doesn't look like one. YouTube Music gives an
+ * album. A plain YouTube video only has a title and a channel, so it has to read like music:
+ * "Artist - Song", a word like "official audio", or a music channel.
+ */
+export function songOf(app: string, title: string, artist: string, album: string, length: number, position: number): Song | null {
+  if (!title || NOT_MUSIC.includes(app) || cleanTitle(title) !== title || cleanTitle(artist) !== artist) return null
+  const player = app === "com.spotify.client" ? "Spotify" : app === "com.apple.Music" ? "Music" : ""
+  if (player || album) return { app: player || app, title, artist, album, length, position }
+  // "Artist - Song", with a real dash between words. A song on its own is under fifteen minutes.
+  const dash = / [-–—] /.exec(title)
+  const channel = MUSIC_CHANNEL.test(artist)
+  if (!channel && !MUSICAL.test(title) && !(dash && length > 60 && length < 900)) return null
+  const bare = title.replace(/\s*[([][^()[\]]*\b(official|audio|video|visuali[sz]er|lyrics?|hd|hq|4k|remaster(ed)?)\b[^()[\]]*[)\]]/gi, "").trim() || title
+  const by = artist.replace(/ - topic$/i, "").replace(/vevo$/i, "").trim()
+  const cut = / [-–—] /.exec(bare)
+  if (cut && !/ - topic$/i.test(artist)) return { app, title: bare.slice(cut.index + 3).trim() || bare, artist: bare.slice(0, cut.index).trim() || by, album: "", length, position }
+  return { app, title: bare, artist: by, album: "", length, position }
+}
+
+/** What this Mac is playing, or null. Only what's already open is asked; no app is ever opened. */
 export async function nowPlaying(run: AsyncRunner = runProgramAsync): Promise<Song | null> {
+  try {
+    const f = (await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", PLAYING], 5000)).replace(/\n$/, "").split("\u001f")
+    if (f.length === 6 && f[1].trim()) return songOf(f[0], line(f[1]), line(f[2]), line(f[3]), Math.max(0, Number(f[4]) || 0), Math.max(0, Number(f[5]) || 0))
+  } catch {
+    // An older macOS, or one that stopped answering this: ask the two apps themselves.
+  }
   for (const p of PLAYERS) {
     try {
       // pgrep fails when nothing by that exact name runs. Without it, asking for an app that isn't installed opens a window.

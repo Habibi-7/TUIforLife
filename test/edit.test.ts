@@ -27,7 +27,7 @@ function cli(dataDir: string, line: string[]) {
   return { code, json: JSON.parse(out) }
 }
 
-const row = (start: string, end: string, title: string, extra: Partial<Row> = {}): Row => ({ start, end, title, kind: "fixed", cal: undefined, lever: undefined, card: undefined, actual: undefined, event: undefined, ...extra })
+const row = (start: string, end: string, title: string, extra: Partial<Row> = {}): Row => ({ start, end, title, kind: "open", cal: undefined, lever: undefined, card: undefined, actual: undefined, event: undefined, ...extra })
 
 test("time field: a span, a start, a length, or a shift", () => {
   const p = (s: string) => parseTimeEdit(s, "15:00", "16:30")

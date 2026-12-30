@@ -11,7 +11,7 @@ import { runCli } from "../src/cli.ts"
 import { makeClock, type Row, rowOf } from "../src/model.ts"
 import { readLog, firstPlanPath } from "../src/log.ts"
 import { checkPlan, findDataDir, newPlan, planOf, planPath, readPlan, readRules, syncPlan, syncPlanFile } from "../src/store.ts"
-import { ASK, createUsman, DONE, MISSED } from "../src/view.ts"
+import { createUsman, DONE, MISSED } from "../src/view.ts"
 
 const DATA = join(import.meta.dirname, "..", "examples", "data")
 
@@ -93,7 +93,7 @@ test("plan put replaces a day from JSON on stdin", () => {
   const body = JSON.stringify({ mode: "Play", rows: [{ start: "10:00", end: "11:00", title: "Hike", kind: "open" }] })
   assert.equal(cli(d, ["plan", "put", "2026-12-12"], body).code, 0)
   const p = readPlan(d, "2026-12-12")!
-  assert.equal(p.mode, "Play")
+  assert.ok(!("mode" in p), "a day's old mode is let go")
   assert.equal(p.rows[0].title, "Hike")
   assert.equal(cli(d, ["plan", "put", "2026-12-12"], "{not json").code, 3)
 })
@@ -273,26 +273,31 @@ test("did records what happened; newer entries carve older ones; actual compares
   assert.equal(cli(d, ["check"]).code, 0)
 })
 
-test("a lays what happened over the plan; a CLI write shows up live", () => {
+test("what happened stands beside the plan, a hides it; a CLI write shows up live", () => {
   const d = dir()
   const clock = makeClock("2026-12-09T13:30")
   const usman = createUsman({ dataDir: d, clock, config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
-  app.press("a")
-  assert.ok(app.find("a plan"), "footer offers the way back")
   cli(d, ["did", "11:00-11:30", "Library Job", "11:30-12:15", "Lunch"])
   const t = new Date(Date.now() + 5000)
   utimesSync(join(d, "actual-2026-12-09.json"), t, t)
   app.resize(140, 45)
-  const hit = must(app.find("✓ Library"), "a stretch that matches its block gets ✓")
-  assert.equal(app.cell(hit.x - 2, hit.y).text, "┃", "solid edge, apart from the plan's │")
+  /** What it says in its column, beside the plan. */
+  const beside = (what: string) => {
+    const x = must(usman.state.grid, "the hours").sideX
+    const y = app.screen().findIndex((l) => l.slice(x).includes(what))
+    return y < 0 ? null : { x: x + app.screen()[y].slice(x).indexOf(what), y }
+  }
+  const hit = must(beside("✓ Library"), "a stretch that matches its block gets ✓")
+  assert.equal(app.cell(hit.x - 2, hit.y).text, "┃", "a solid edge: someone wrote it down")
+  assert.ok(app.find("11:00 "), "the plan is still there, not covered")
   assert.ok(app.find("✓ Lunch"), "Lunch started early and is still that Lunch")
   cli(d, ["did", "11:30-12:00", "Phone with the bank"])
   utimesSync(join(d, "actual-2026-12-09.json"), new Date(Date.now() + 9000), new Date(Date.now() + 9000))
   app.resize(141, 45)
-  assert.ok(app.find("→ Phone"), "a stretch that replaced the plan gets →")
+  assert.ok(beside("+ Phone"), "a stretch that was something else gets +")
   app.press("a")
-  assert.ok(!app.find("→ Phone"), "a again: back to the plan")
+  assert.ok(!app.find("+ Phone"), "a hides the column")
 })
 
 test("ActivityWatch: windows become named stretches; journals stay private; written entries win", () => {
@@ -331,7 +336,6 @@ test("plan set --signal and --next: set, read back, clear each with ''", () => {
   let plan = readPlan(d, "2026-12-09")!
   assert.equal(plan.signal, "Exam prep keeps slipping", "trimmed")
   assert.equal(plan.next, "Book 90 minutes for Calculus")
-  assert.equal(plan.mode, "Grind", "mode untouched")
   assert.equal(cli(d, ["plan", "set", "today", "--signal", ""]).code, 0)
   plan = readPlan(d, "2026-12-09")!
   assert.equal(plan.signal, undefined)
@@ -345,7 +349,7 @@ test("plan set --signal and --next: set, read back, clear each with ''", () => {
   assert.deepEqual(raw, JSON.parse(before), "the file is otherwise as it was")
   const none = cli(d, ["plan", "set", "today"])
   assert.equal(none.code, 2)
-  assert.match(none.json.error.message, /give --mode, --reminder, --signal, --next or --signal-status/)
+  assert.match(none.json.error.message, /give --reminder, --signal, --next or --signal-status/)
 })
 
 test("plan set --signal works with no plan file yet; set and put carry both fields", () => {
@@ -411,7 +415,7 @@ test("check: a plan without signal loads; a non-string signal is a data error", 
   assert.equal(readPlan(d, "2026-12-14"), null)
 })
 
-test("dashboard: the signal line sits under Now/Next and pushes the lanes down one row; none, no line", () => {
+test("dashboard: the signal line sits under Now and pushes the plan down one row; none, no line", () => {
   const render = (d: string, columns = 140, rows = 45, keys: string[] = []) => {
     const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
     const app = createTestApp({ columns, rows, view: usman.view, keys: usman.keys })
@@ -428,29 +432,31 @@ test("dashboard: the signal line sits under Now/Next and pushes the lanes down o
     [100, 30],
   ]) {
     for (const keys of [[], ["V"], ["g"]]) {
-      const app = render(d, c, r, keys)
+      const app = render(d, c, r, ["s", ...keys])
       const screen = app.screen()
-      const where = `${c}x${r} ${keys.join("") || "lanes"}`
-      assert.match(screen[1], /^ Now /, `${where}: Now/Next stays on line 2`)
+      const where = `${c}x${r} ${keys.join("") || "day"}`
+      assert.match(screen[1], /^ Now /, `${where}: Now stays on line 2`)
       assert.match(screen[2], /^ Signal  Exam prep keeps slipping behind library job shifts  · open$/, `${where}: signal on line 3 with its status, without its next action`)
-      assert.equal(screen[3].trim(), "", `${where}: a blank line before the lanes`)
+      assert.equal(screen[3].trim(), "", `${where}: a blank line before the plan`)
       assert.equal(screen.length, r)
       for (const l of screen) assert.ok(l.length <= c, `${where}: a line is ${l.length} wide`)
       assert.ok(app.find("q quit"), `${where}: key help shows`)
     }
   }
-  // The lanes start one row lower than without a signal.
-  const withSig = render(d).find("FIXED")!
-  assert.equal(withSig.y, plain.find("FIXED")!.y + 1)
+  // The plan starts one row lower than without a signal.
+  const first = (from: string) => must(render(from, 140, 45, ["V"]).find("08:00-10:00"), "the first block").y
+  const without = first(dir())
+  assert.equal(first(d), without + 1)
   // Long text is cut with … and never runs past the screen.
   cli(d, ["plan", "set", "today", "--signal", "x".repeat(300)])
   const long = render(d, 100, 30).screen()[2]
   assert.ok(long.endsWith("…  · open") && long.length <= 100, "the text is cut, the status stays: " + long)
-  // A next action alone draws no line: the only "Next" on screen is the next block.
+  // A next action alone draws no line, and nothing on screen says what's next.
   cli(d, ["plan", "set", "today", "--signal", "", "--next", "Close Slack"])
   const nextOnly = render(d)
   assert.ok(!nextOnly.find("Close Slack"))
-  assert.equal(nextOnly.find("FIXED")!.y, plain.find("FIXED")!.y)
+  assert.ok(!nextOnly.find("Next"))
+  assert.equal(first(d), without)
 })
 
 test("ActivityWatch names: sites from URLs or tab titles, terminal sessions, and the planned block a stretch was about", () => {
@@ -485,7 +491,7 @@ test("rule add --first puts a rule ahead; title patterns see the tab's URL", () 
   assert.equal(labelOf("Aside", "Home / X - Aside", rules, "https://x.com/home"), "Scrolling X")
 })
 
-test("in the actual view, written stretches are red and ActivityWatch guesses blue", () => {
+test("beside the plan, what you wrote has a solid edge and ActivityWatch's a dotted one;both the same blue", () => {
   const d = dir()
   cli(d, ["did", "11:00-11:30", "Library Job"])
   const w = (t: string, mins: number, app: string, title: string) => ({ timestamp: `2026-12-09T${t}:00Z`, duration: mins * 60, data: { app, title } })
@@ -495,17 +501,25 @@ test("in the actual view, written stretches are red and ActivityWatch guesses bl
   usman.start(() => app.resize(140, 45), () => {})
   return new Promise<void>((done) =>
     setTimeout(() => {
-      app.press("a")
-      const red = must(app.find("Library"), "what you wrote")
-      const blue = must(app.find("thesis"), "ActivityWatch's guess")
-      assert.equal(app.cell(red.x - 2, red.y).fg, "#ff4d5e")
-      assert.equal(app.cell(blue.x - 2, blue.y).fg, "#4fb3ff")
+      const x = must(usman.state.grid, "the hours").sideX
+      const at = (what: string) => {
+        const y = app.screen().findIndex((l) => l.slice(x).includes(what))
+        assert.ok(y >= 0, what)
+        return { x: x + app.screen()[y].slice(x).indexOf(what), y }
+      }
+      const wrote = at("Library")
+      const seen = at("thesis")
+      assert.equal(app.cell(wrote.x - 4, wrote.y).text, "┃")
+      assert.equal(app.cell(wrote.x - 2, wrote.y).text, "✓")
+      assert.match(app.cell(seen.x - 4, seen.y).text, /[╻╏╹]/)
+      assert.equal(app.cell(seen.x - 2, seen.y).text, "+")
+      assert.equal(app.cell(seen.x, seen.y).fg, app.cell(wrote.x, wrote.y).fg, "one color")
       done()
     }, 20),
   )
 })
 
-test("list view: past blocks are ✓ when they happened, ? when nobody said, ✗ only when you say no", () => {
+test("list view: past blocks are ✓ when they happened, no sign when nobody said, ✗ only when you say no", () => {
   const d = dir()
   // 08:00 Tennis and 10:00 Biology Lecture happened; 11:00 Library Job was spent on something else.
   assert.equal(cli(d, ["did", "today", "08:00-10:00", "Tennis with Alex", "10:00-10:50", "Biology Lecture (also dashboard)", "11:00-12:00", "Usman dashboard"]).code, 0)
@@ -520,14 +534,10 @@ test("list view: past blocks are ✓ when they happened, ? when nobody said, ✗
   assert.deepEqual([pickle.mark.text, pickle.mark.fg, pickle.title.fg], ["✓", DONE, DONE])
   assert.equal(mark("10:00-10:50").mark.text, "✓", "a longer title that contains the block's counts")
   const job = mark("11:00-12:00")
-  assert.deepEqual([job.mark.text, job.mark.fg], ["?", ASK], "something else happened then, but nobody said it never did")
-  assert.equal(mark("12:05-12:40").mark.text, " ", "Lunch doesn't count, so it isn't asked about")
+  assert.deepEqual([job.mark.text, job.title.fg], [" ", mark("12:05-12:40").title.fg], "like any past block: something else happened then, but nobody said it never did")
+  assert.equal(mark("12:05-12:40").mark.text, " ", "nobody said")
   for (let k = 0; k < 10 && !app.find("Library Job: weekly report  11:00-12:00"); k++) app.press("up")
-  for (const key of ["d", "d"]) app.press(key) // done, then taken back
-  app.press("c")
-  for (let k = 0; k < 5 && !app.find("Did you do Library Job"); k++) app.press("space")
-  app.press("n")
-  app.press("escape")
+  for (const key of ["d", "d"]) app.press(key) // done, then not done
   const no = mark("11:00-12:00")
   assert.deepEqual([no.mark.text, no.mark.fg, no.title.fg], ["✗", MISSED, MISSED])
   // The current block and later ones get no verdict.
@@ -535,7 +545,7 @@ test("list view: past blocks are ✓ when they happened, ? when nobody said, ✗
   assert.equal(mark("14:30-15:50").mark.text, " ")
 })
 
-test("signal status: open, s marks it done (green), a past day never marked reads missed (red)", () => {
+test("signal status: open, S marks it done (green), a past day never marked reads missed (red)", () => {
   const d = dir()
   cli(d, ["plan", "set", "today", "--signal", "Weekly report unwritten"])
   assert.equal(cli(d, ["now"]).json.signalStatus, "open")
@@ -545,13 +555,13 @@ test("signal status: open, s marks it done (green), a past day never marked read
   }
   const app = render()
   assert.ok(app.find("Weekly report unwritten  · open"))
-  app.press("s")
-  const done = must(app.find("✓ done"), "s marks it done")
+  app.press("S")
+  const done = must(app.find("✓ done"), "S marks it done")
   assert.equal(app.cell(done.x, done.y).fg, DONE)
   assert.ok(app.find("Signal marked done."))
   assert.equal(cli(d, ["day", "today"]).json.signalStatus, "done", "saved to the plan file")
-  app.press("s")
-  assert.ok(app.find("· open"), "s again opens it")
+  app.press("S")
+  assert.ok(app.find("· open"), "S again opens it")
   // The next day, an unmarked signal on Dec 9 reads missed, in red, and stays on screen.
   const later = render("2026-12-10T09:00")
   later.press("left")
@@ -564,19 +574,19 @@ test("signal status: open, s marks it done (green), a past day never marked read
   assert.equal(cli(d, ["plan", "set", "today", "--signal", "Something else now"]).code, 0)
   assert.equal(cli(d, ["day", "today"]).json.signalStatus, "open")
   assert.equal(cli(d, ["plan", "set", "today", "--signal-status", "maybe"]).code, 2)
-  cli(d, ["plan", "set", "+3", "--mode", "Play"])
+  cli(d, ["plan", "set", "+3", "--reminder", "Play"])
   assert.equal(cli(d, ["plan", "set", "+3", "--signal-status", "done"]).code, 3, "no signal to mark")
 })
 
-test("d marks the focused block done (green ✓, saved like usman did); d again takes it back", () => {
+test("d marks the focused block done (green ✓, saved like usman did); d again marks it not done (red ✗)", () => {
   const d = dir()
   const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   app.press("V")
-  // From the current block (Calculus), up once to Usman project, which nobody said anything about: ?.
+  // From the current block (Calculus), up once to Usman project, which nobody said anything about: no sign.
   app.press("up")
   const at = () => app.find("12:45-13:20")!
-  assert.equal(app.cell(at().x + 12, at().y).text, "?")
+  assert.equal(app.cell(at().x + 12, at().y).text, " ")
   app.press("d")
   assert.ok(app.find("Done: Usman project, 12:45-13:20."))
   assert.deepEqual([app.cell(at().x + 12, at().y).text, app.cell(at().x + 12, at().y).fg], ["✓", DONE])
@@ -591,11 +601,16 @@ test("d marks the focused block done (green ✓, saved like usman did); d again 
   // The lanes show the same check.
   app.press("V")
   assert.ok(app.screen().some((l) => l.includes("12:45 ✓ Usman")))
-  // d again on a block you marked takes it back.
+  // d again on a block you marked says it didn't happen.
   app.press("up")
   app.press("d")
-  assert.ok(app.find("Unmarked Usman project."))
-  assert.ok(!app.screen().some((l) => l.includes("12:45 ✓ Usman")))
+  assert.ok(app.find("Not done: Usman project."))
+  assert.ok(app.screen().some((l) => l.includes("12:45 ✗ Usman")))
+  // One that isn't over yet is ahead again, not missed.
+  app.press("down")
+  app.press("d")
+  assert.ok(app.find("Unmarked Calculus exam prep."))
+  assert.ok(app.screen().some((l) => l.includes("13:20 Calculus")))
   assert.deepEqual(cli(d, ["actual", "today"]).json.rows.find((b: { start: string }) => b.start === "12:45").happened, [])
   // A future day can't be marked.
   app.press("right")
@@ -657,7 +672,7 @@ test("log: every change is an event with who, why, real time, and raw before/aft
   assert.equal(cli(d, ["log", "--all"]).json.events.some((x: { what: string }) => x.what === "streaks"), true)
 
   // --by only takes you or agent.
-  assert.equal(cli(d, ["plan", "set", "today", "--mode", "Play", "--by", "boss"]).code, 2)
+  assert.equal(cli(d, ["plan", "set", "today", "--reminder", "Play", "--by", "boss"]).code, 2)
 })
 
 test("log: the first saved plan is kept; HEY syncs log as sync and keep ids; dashboard keys log as you", () => {
@@ -683,7 +698,7 @@ test("log: the first saved plan is kept; HEY syncs log as sync and keep ids; das
   const renamed = sync.changes.find((c) => c.key === id)!
   assert.deepEqual([(renamed.before as Row).title, (renamed.after as Row).title], [row.title, "Tennis (doubles)"])
 
-  // The dashboard's d and s keys log as you.
+  // The dashboard's d and S keys log as you.
   const usman = createUsman({ dataDir: d, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   app.press("up")
@@ -691,7 +706,7 @@ test("log: the first saved plan is kept; HEY syncs log as sync and keep ids; das
   const done = readLog(d).at(-1)!
   assert.deepEqual([done.who, done.what], ["you", "actual"])
   cli(d, ["plan", "set", "today", "--signal", "Weekly report"])
-  app.press("s")
+  app.press("S")
   const sig = readLog(d).at(-1)!
   assert.deepEqual([sig.who, sig.changes[0].key, sig.changes[0].after], ["you", "signalDone", true])
   assert.equal(sig.simulated, undefined, "no NOW in the environment: real")
@@ -706,8 +721,8 @@ test("rowOf and planOf copy every field in file order; a patch replaces, and und
   assert.deepEqual(JSON.parse(JSON.stringify(same)), r)
   const moved = rowOf(r, { start: "09:30", end: "10:30", card: undefined, moved: undefined })
   assert.deepEqual([moved.start, moved.end, moved.title, moved.card, moved.moved, moved.id], ["09:30", "10:30", "Deep work", undefined, undefined, "b_abc"])
-  const p = planOf(newPlan("2026-12-09"), { rows: [r], mode: "Grind" })
-  assert.deepEqual(Object.keys(p), ["date", "rows", "mode", "reminder", "signal", "next", "signalDone", "removed"])
-  assert.deepEqual([p.date, p.rows.length, p.mode, p.signal], ["2026-12-09", 1, "Grind", undefined])
-  assert.equal(planOf(p, { mode: undefined }).mode, undefined)
+  const p = planOf(newPlan("2026-12-09"), { rows: [r] })
+  assert.deepEqual(Object.keys(p), ["date", "rows", "reminder", "signal", "next", "signalDone", "removed"])
+  assert.deepEqual([p.date, p.rows.length, p.signal], ["2026-12-09", 1, undefined])
+  assert.equal(planOf(planOf(p, { reminder: "x" }), { reminder: undefined }).reminder, undefined)
 })

@@ -8,17 +8,16 @@ import type { Cal } from "./model.ts"
 export const TXT = { primary: "#e9e7ff", secondary: "#a09cc6", faint: "#5d5a80" } as const
 export const LAV = "#9aa5ff" as Color
 export const RED = "#ff4d5e" as Color
-/** What actually happened: red, a solid bar where the plan is dots. */
 export const REAL = RED
 export const REAL_DIM = "#a8434f" as Color
 export const REAL_BG = "#2a1519" as Color
-/** ActivityWatch's guesses: blue, apart from the red of what you or an agent wrote, and the plan's dots. */
 export const GUESS = "#4fb3ff" as Color
+/** Where your pace leads, on the curve. */
 /** The list view's verdict on past blocks: green when it happened, red when it didn't. */
 export const DONE = "#4cc38a" as Color
 export const MISSED = RED
-/** A past block nobody answered for. */
-export const ASK = "#e0b060" as Color
+/** What a search matched. */
+export const MATCH = "#e0b060" as Color
 export const GUESS_DIM = "#3a7fb4" as Color
 export const GUESS_BG = "#0f1f2d" as Color
 /** Lever blocks: a soft red, lighter than the red of what happened and of now. */
@@ -77,8 +76,6 @@ export const S = {
   section: { fg: TXT.secondary, bold: true } as StyleInput,
   hourRule: { fg: "#26253d" } as StyleInput,
   actual: { fg: TXT.faint, italic: true } as StyleInput,
-  grind: { fg: RED, bold: true } as StyleInput,
-  play: { fg: LAV, bold: true } as StyleInput,
   leverText: { fg: LEVER, bold: true } as StyleInput,
   score: { fg: LAV, bold: true } as StyleInput,
   nowLabel: { fg: RED, bold: true } as StyleInput,

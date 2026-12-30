@@ -22,34 +22,43 @@ const WINDOWS = {
  *  "%a>b>x,y" drags from there by x,y cells, and "%a>b>x,y!" gives up with Esc; "&a>b" right-clicks there, "#a>b" clicks, "~a>b" only points;
  *  "^a>b" and "_a>b" turn the wheel up and down. A walk can start with "now=" and another time. */
 const WALKS: string[][] = [
+  ["up", "up", "1", "+4", "wait", "2", "+6", "wait", "2", "wait", "3", "wait", "down", "wait", "9", "1", "escape", "up", "up", "up", "up", "up", "up", "up", "up", "up", "1", "wait"],
   ["n", "=Call home", "tab", "=16:00-16:30", "tab", "right", "tab", "=Promised", "enter", "a", "a", "u"],
   ["n", "=Call home", "enter", "a", "e", "tab", "right", "enter", "x", "=No signal", "enter", "w", "=Busy", "enter", "x", "D", "u", "u"],
   ["up", "l", "=12:50-13:10", "tab", "tab", "=Early", "enter", "a", "V", "a", "V", "w", "=Coffee", "enter", "d", "d"],
   ["l", "tab", "right", "enter", "l", "=nonsense", "enter", "=11:00-10:00", "enter", "escape"],
   ["up", "l", "tab", "left", "left", "enter", "a", "a", "down", "l", "up", "=", "enter", "a"],
-  ["c", "n", "=Too tired", "enter", "u", "y", "u", "x", "enter", "space", "l", "enter", "c", "escape", "a"],
-  ["up", "d", "a", "d", "a", ".", ",", "=", "-", "1", "2", "3", "4", "D", "u", "u", "u", "u", "u"],
+  ["up", "d", "d", "d", "u", "w", "=Too tired", "enter", "x", "enter", "down", "l", "enter", "a"],
+  ["up", "d", "a", "d", "a", ".", ",", "=", "-", "space", "3", "space", "2", "D", "u", "u"],
   ["up", "l", "right", "=50", "up", "left", "down", "home", "up", "up", "end", "=n", "tab", "tab", "tab", "tab", "=9:05-10:15", "enter", "l", "=45m", "backspace", "=m", "enter", "n", "=Call", "tab", "=17:00", "down", "up", "enter"],
-  ["m", "=Exam prep slips", "tab", "=Water the plants", "tab", "right", "enter", "s", "s", "a"],
-  ["?", "escape", "g", "g", "g", "g", "f", "f", "V", "up", "up", "up", "down", "pagedown", "pageup", "V", "o", "r"],
-  ["left", "c", "a", "V", "left", "n", "=Read", "right", "enter", "right", "right", "a", "n", "=Tomorrow", "enter", "e", "=+15", "enter", "d", "t"],
-  ["%14:30>3>30,4", "u", "%14:30>3>0,2!", "%16:00>60>0,3", "=Reading", "enter", "&14:30>3", "down", "down", "enter", "escape", "&14:30>3", "D", "u"],
+  ["up", "up", "up", "up", "up", "up", "tab", "wait", "escape", "wait", "space", "escape", "enter", "wait", "down", "wait", "up", "tab", "wait", "V", "up", "up", "tab", "tab", "wait", "V", "backspace", "e", "down", "backspace", "u"],
+  ["up", "enter", "escape", "@12:05 Lunch>2", "escape", "enter", "escape", "left", "home", "up", "up", "up", "up", "up", "up"],
+  ["m", "=Exam prep slips", "tab", "=Water the plants", "tab", "right", "enter", "S", "S", "a"],
+  ["up", "up", "P", "space", "R", "u", "R", "u"],
+  ["?", "escape", "g", "g", "g", "g", "T", "T", "V", "up", "up", "up", "down", "pagedown", "pageup", "V", "o", "r"],
+  ["left", "a", "V", "left", "n", "=Read", "right", "enter", "right", "right", "a", "n", "=Tomorrow", "enter", "e", "=+15", "enter", "d", "t"],
+  ["%14:30 Stat>3>30,4", "u", "%14:30 Stat>3>0,2!", "&14:30 Stat>3", "down", "down", "enter", "escape", "&14:30 Stat>3", "D", "u"],
   ["space", "down", "up", "up", "enter", "u", "space", "escape", "/", "=ma", "down", "backspace", "=qqq", "escape", "/", "=dec 8", "pagedown", "up", "enter", "space", "w", "escape", "V", "space", "x", "enter"],
-  ["#HABITS last>42", "u", "#HABITS last>40", "u", "#HABITS last>0", "down", "enter", "escape", "#HABITS last>0", "/", "escape", "~HABITS last>40", "~COMPOUNDING>8", "g", "^COMPOUNDING>12", "^COMPOUNDING>12", "%COMPOUNDING>20>-8,0", "G", "^COMPOUNDING>30", "z", "Z", "0", "g", "escape"],
-  ["now=2026-12-14T13:30", "g", "~COMPOUNDING>28", "g", "g", "G", "~LEVERS last>17", "#LEVERS last>17", "t", "0", "escape", "n", "^When>14", "_Lane>14", "escape"],
-  ["^ 14:00>2", "^ 14:00>2", "_ 14:00>2", "z", "Z", "0", ">", "<", "u", "u", "%14:30>3>0,1+", "u", "%COMPOUNDING>-2>-12,3", "~COMPOUNDING>-2", "#LEVERS>0"],
-  ["v", "down", "J", "K", "L", "u", "space", "u", "*", "u", "n", "=Call the bank #li", "tab", "=! fri", "enter", "=Half", "escape", "/", "=dana", "enter", "escape", "f", "f", "escape", "right", "right", "right", "left", "D", "u", "escape"],
-  ["v", "enter", "=A comment", "enter", "tab", "= now", "down", "right", "down", "=scho", "right", "down", "=fri", "tab", "tab", "space", "e", "= too", "enter", "K", "D", "a", "=Another", "enter", "enter", "=Draft", "escape", "p", "enter"],
-  ["v", "%Usman project>2>-24,2!", "%Usman project>2>-24,2", "u", "#Renew>2", "#Renew>2", "escape", "#Life>1", "f", "v", "f"],
-  ["@12:45>7", "=+15", "enter", "a", "@15:00>40", "=Early start", "enter", "a"],
-  ["up", "up", "tab", "wait", "1", "wait", "2", "wait", "3", "wait", "4", "wait", "escape", "wait", "up", "wait", "x", "wait", "right", "x", "u", "wait", "%Blocked time>-3>12,-6", "wait", "0", "wait", "down", "down", "wait", "escape"],
-  ["W", "down", ".", "=", "shift+right", "x", "x", "u", "u", "D", "u", "n", "=Rea", "right", "tab", "enter", "%Reading>2>-14,3", "u", "%Reading>2>0,9!", "z", "Z", "0", "left", "n", "=Stretch", "enter", "d", "d", "#Mon 7>0", "W", "@Dinner>1", "W", "t", "]", "[", "enter"],
-  ["i", "=hello there", "ctrl+w", "ctrl+u", "right", "right", "tab", "tab", "escape", "ctrl+k", "%14:30 Stat>-1>24,3", "=call home at 4", "enter", "...", "u", "i", "up", "enter", "escape", "escape"],
+  ["#HABITS>50", "u", "#HABITS>47", "u", "#HABITS>0", "down", "enter", "escape", "#HABITS>0", "/", "escape", "~HABITS>50", "h", "h", "h", "h", "h", "^HABITS>20", "_HABITS>20", "~COMPOUNDING>8", "g", "^COMPOUNDING>12", "^COMPOUNDING>12", "%COMPOUNDING>20>-8,0", "G", "^COMPOUNDING>30", "z", "Z", "0", "g", "escape"],
+  ["now=2026-12-12T13:30", "% 14:00>30>0,3", "=Reading", "enter", "u"],
+  ["now=2026-12-14T13:30", "g", "~COMPOUNDING>28", "g", "g", "G", "~LEVERS>50", "#LEVERS>50", "t", "0", "escape", "n", "^When>14", "_Kind>14", "escape"],
+  ["^ 14:00>2", "^ 14:00>2", "_ 14:00>2", "z", "Z", "0", ">", "<", "u", "u", "%14:30 Stat>3>0,1+", "u", "%COMPOUNDING>-2>-12,3", "~COMPOUNDING>-2", "~ 14:00>30", "~ 14:00>31"],
+  ["v", "down", "J", "K", "L", "u", "space", "escape", "d", "u", "*", "u", "n", "=Call the bank #li", "tab", "tab", "shift+tab", "=! fri", "enter", "=Half", "escape", "/", "=dana", "enter", "escape", "f", "f", "escape", "right", "right", "right", "left", "D", "u", "escape"],
+  ["v", "enter", "=A comment", "enter", "tab", "= now", "down", "right", "down", "=scho", "right", "down", "=fri", "tab", "tab", "d", "e", "= too", "enter", "K", "space", "escape", "D", "n", "=Another", "enter", "enter", "=Draft", "escape", "p", "enter"],
+  ["v", "p", "down", "=", "right", "left", "left", "up", "-", "enter", "u", "p", "escape", "enter", "tab", "down", "p", "enter", "p", "right", "#Wed Dec 9, 2026>0", "escape", "u"],
+  ["v", "%Usman project>2>-24,2!", "%Usman project>2>-24,2", "u", "#Renew>2", "#Renew>2", "escape", "#Life>1", "f", "v", "T"],
+  ["@12:05 Lunch>7", "=+15", "enter", "a", "@15:00>40", "=Early start", "enter", "a"],
+  ["up", "up", "tab", "+9", "+8", "wait", "1", "wait", "2", "wait", "3", "wait", "4", "wait", "escape", "wait", "up", "wait", "d", "wait", "right", "d", "space", "escape", "u", "wait", "%Blocked time>-3>12,-6", "wait", "0", "wait", "down", "down", "wait", "escape", "+6", "wait"],
+  ["s", "v", "n", "escape", "s", "s", "W", "tab", "tab", "s", "n", "escape", "t"],
+  ["W", "down", "c", "u", "%Reading>2>-14,3c", "u", "c", "u", "down", ".", "=", "shift+right", "x", "x", "u", "u", "D", "u", "n", "=Rea", "right", "tab", "enter", "%Reading>2>-14,3", "u", "%Reading>2>0,9!", "z", "Z", "0", "left", "n", "=Stretch", "enter", "d", "d", "#Mon 7>0", "W", "@Dinner>1", "W", "t", "]", "[", "enter"],
+  ["i", "=hello there", "ctrl+w", "ctrl+u", "right", "right", "tab", "tab", "escape", "ctrl+k", "#14:30 Stat>2", "% 16:00>30>0,1", "=call home at 4", "enter", "...", "=and then", "ctrl+u", "ctrl+z", "escape", "u", "i", "up", "enter", "escape", "escape"],
 ]
 /** What asking gets back, whatever is asked: made up, so nothing leaves the machine. */
 const ANSWER = '{"say":"Added a call","ask":"","commands":[["add","2026-12-09","Call home","16:45-17:10"],["edit","2026-12-09","16:45","--lane","life"]]}'
 
-for (const [columns, rows] of [[140, 45], [100, 30]] as [number, number][])
+/** One size when it's named ("140x45"), so the two can be walked at the same time. */
+const only = process.argv[2] ?? ""
+for (const [columns, rows] of ([[140, 45], [100, 30]] as [number, number][]).filter((s) => !only || only === `${s[0]}x${s[1]}`))
   for (const walk of WALKS) {
     const at = walk[0].startsWith("now=") ? walk[0].slice(4) : ""
     const keys = at ? walk.slice(1) : walk
@@ -68,7 +77,7 @@ for (const [columns, rows] of [[140, 45], [100, 30]] as [number, number][])
     const app = createTestApp({ columns, rows, view: usman.view, keys: usman.keys })
     usman.start(() => {}, () => {})
     await new Promise<void>((r) => setTimeout(() => r(), 150))
-    const show = (after: string) => console.log(`----- ${columns}x${rows} after ${after}\n${app.screen().map((l) => l.replace(/as of \d\d:\d\d/, "as of HH:MM").replace(/\s+$/, "")).join("\n")}`)
+    const show = (after: string) => console.log(`----- ${columns}x${rows} after ${after}\n${app.screen().map((l) => l.replace(/as of \d\d:\d\d/, "as of HH:MM").replace(/\b\d\d:\d\d:\d\d\b/, "HH:MM:SS").replace(/\s+$/, "")).join("\n")}`)
     app.resize(columns, rows)
     show("start")
     for (const k of keys) {
@@ -79,7 +88,8 @@ for (const [columns, rows] of [[140, 45], [100, 30]] as [number, number][])
         show(k)
         continue
       }
-      if (k === "wait") for (let i = 0; i < 150; i++) app.advance(16)
+      if (/^\+\d+$/.test(k)) for (let i = 0; i < Number(k); i++) app.advance(16)
+      else if (k === "wait") for (let i = 0; i < 150; i++) app.advance(16)
       else if (k.length > 1 && k.startsWith("=")) app.type(k.slice(1))
       else if (k.startsWith("@")) {
         const [what, right] = k.slice(1).split(">")
@@ -98,16 +108,17 @@ for (const [columns, rows] of [[140, 45], [100, 30]] as [number, number][])
         const x = at.x + Number(right) + 1
         const y = at.y + 1
         // From a heading of the side panel, the pointer goes to what's under it.
-        const under = what === "HABITS last" ? 1 : (what === "COMPOUNDING" || what === "LEVERS last") && Number(right) > 0 ? 2 : 0
+        const under = what === "HABITS" ? 1 : (what === "COMPOUNDING" && Number(right) > 0) ? 2 : 0
         if (k.startsWith("&")) app.input(`\x1b[<2;${x};${y}M\x1b[<2;${x};${y}m`)
         else if (k.startsWith("#")) app.input(`\x1b[<0;${x};${y}M\x1b[<0;${x};${y}m`)
         else if (k.startsWith("~")) app.input(`\x1b[<35;${x};${y + under}M`)
         else if (k.startsWith("^") || k.startsWith("_")) app.input(`\x1b[<${k.startsWith("^") ? 64 : 65};${x};${y + under}M`)
         else {
-          const [dx, dy] = by.replace(/[!+]/, "").split(",").map(Number)
+          const [dx, dy] = by.replace(/[!+c]/, "").split(",").map(Number)
           app.input(`\x1b[<0;${x};${y + under}M\x1b[<32;${x + dx};${y + under + dy}M`)
-          // "+" takes the rest of the day along.
-          if (by.endsWith("+")) app.press("space")
+          // "+" takes the rest of the day along; "c" leaves a copy.
+          if (by.endsWith("+")) app.press(">")
+          if (by.endsWith("c")) app.press("c")
           show(`${k} held`)
           if (by.endsWith("!")) app.press("escape")
           app.input(`\x1b[<0;${x + dx};${y + under + dy}m`)

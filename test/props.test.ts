@@ -87,7 +87,7 @@ test("carve: laying the same stretches twice changes nothing", () => {
 // ---------- syncPlan ----------
 const YMD = "2026-12-09"
 const NAMES = ["Calculus", "Library shift", "Gym", "Deep work", "Lunch"]
-const KINDS: Kind[] = ["fixed", "lever", "habit", "open", "buffer"]
+const KINDS: Kind[] = ["lever", "habit", "open", "buffer"]
 /** 07:00-18:59 in New York is 12:00-23:59Z on Dec 9, so every event stays on the day. */
 function utc(r: Rand): [string, string] {
   const a = r.int(12 * 60, 23 * 60)

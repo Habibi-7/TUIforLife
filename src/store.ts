@@ -6,9 +6,13 @@ import { basename, dirname, join, resolve } from "node:path"
 import { assignIds, by, type Change, diffEntries, diffPlan, diffRules, diffStreaks, keepFirstPlan, record } from "./log.ts"
 import { addDays, type AllOf, type Cal, type CalEvent, eventRows, type Habit, type Kind, type LeverDay, byStart, nameOf, type Plan, type Result, type Row, rowOf, scoreOf, type Streaks, toMin, zoned } from "./model.ts"
 
-export const KINDS: Kind[] = ["fixed", "lever", "habit", "open", "buffer"]
+export const KINDS: Kind[] = ["lever", "habit", "open", "buffer"]
+/** A kind as written in a file or typed. "fixed" was one once: those blocks are life now. Null when it's none. */
+export function kindOf(v: unknown): Kind | null {
+  if (v === "fixed") return "open"
+  return KINDS.includes(v as Kind) ? (v as Kind) : null
+}
 export const RESULTS: Result[] = ["Done", "Partly", "No"]
-export const MODES = ["Grind", "Play"]
 
 /** A plan file as stored: `data/plan-YYYY-MM-DD.json`. */
 export interface PlanFile {
@@ -16,7 +20,6 @@ export interface PlanFile {
   // Fields in file order, which the native build follows when it writes JSON.
   rows: Row[]
   // Every field is always there (undefined when unset), so setting one never adds a key.
-  mode: string | undefined
   reminder: string | undefined
   /** Today's limiting factor, one line. */
   signal: string | undefined
@@ -33,7 +36,6 @@ export function planOf(f: PlanFile, p: Partial<PlanFile> = {}): PlanFile {
   const out: AllOf<PlanFile> = {
     date: p.date ?? f.date,
     rows: p.rows ?? f.rows,
-    mode: "mode" in p ? p.mode : f.mode,
     reminder: "reminder" in p ? p.reminder : f.reminder,
     signal: "signal" in p ? p.signal : f.signal,
     next: "next" in p ? p.next : f.next,
@@ -44,7 +46,7 @@ export function planOf(f: PlanFile, p: Partial<PlanFile> = {}): PlanFile {
 }
 
 /** A day with no plan yet: no blocks, every field unset. */
-export const newPlan = (date: string): PlanFile => ({ date, rows: [], mode: undefined, reminder: undefined, signal: undefined, next: undefined, signalDone: undefined, removed: undefined })
+export const newPlan = (date: string): PlanFile => ({ date, rows: [], reminder: undefined, signal: undefined, next: undefined, signalDone: undefined, removed: undefined })
 
 /** A failed rule, with the field it's about. */
 export class DataError extends Error {
@@ -178,8 +180,8 @@ export function checkRow(raw: unknown, where = "row"): Row {
   if (Number.isNaN(toMin(end))) throw new DataError(`${where}.end`, `"${end}" is not 24-hour HH:MM`)
   if (toMin(end) < toMin(start)) throw new DataError(`${where}.end`, `${end} is before start ${start}`)
   const title = str("title")
-  const kind = r.kind as Kind
-  if (!KINDS.includes(kind)) throw new DataError(`${where}.kind`, `must be one of ${KINDS.join(", ")}`)
+  const kind = kindOf(r.kind)
+  if (!kind) throw new DataError(`${where}.kind`, `must be one of ${KINDS.join(", ")}`)
   let cal: Cal | undefined
   if (r.cal !== undefined && r.cal !== null && r.cal !== "") {
     if (typeof r.cal !== "string" || !r.cal.trim() || r.cal.length > 30) throw new DataError(`${where}.cal`, "must be a calendar name, up to 30 characters")
@@ -227,11 +229,6 @@ export function checkPlan(raw: unknown, ymd: string): PlanFile {
   if (p.date !== undefined && p.date !== ymd) throw new DataError("plan.date", `is ${String(p.date)}, but the file is for ${ymd}`)
   if (!Array.isArray(p.rows)) throw new DataError("plan.rows", "must be a list")
   const rows = p.rows.map((r, i) => checkRow(r, `rows[${i}]`)).sort(byStart)
-  let mode: string | undefined
-  if (p.mode !== undefined && p.mode !== null) {
-    if (!MODES.includes(String(p.mode))) throw new DataError("plan.mode", `must be ${MODES.join(" or ")}`)
-    mode = String(p.mode)
-  }
   const reminder = typeof p.reminder === "string" && p.reminder.trim() ? p.reminder.trim() : undefined
   const signal = optionalText(p.signal, "plan.signal")
   const next = optionalText(p.next, "plan.next")
@@ -241,7 +238,7 @@ export function checkPlan(raw: unknown, ymd: string): PlanFile {
   if (p.removed !== undefined && p.removed !== null && !Array.isArray(p.removed)) throw new DataError("plan.removed", "must be a list of calendar event ids")
   const gone = Array.isArray(p.removed) ? p.removed.map((x) => String(x)) : []
   // One literal in PlanFile's field order, so Node and the native build list keys alike.
-  const plan: AllOf<PlanFile> = { date: ymd, rows, mode, reminder, signal, next, signalDone, removed: gone.length ? gone : undefined }
+  const plan: AllOf<PlanFile> = { date: ymd, rows, reminder, signal, next, signalDone, removed: gone.length ? gone : undefined }
   return plan
 }
 
@@ -635,7 +632,7 @@ export function loadPlan(dir: string, ymd: string, events: CalEvent[]): { plan: 
   let error: string | null = null
   try {
     const file = readPlan(dir, ymd)
-    if (file) return { plan: { date: ymd, mode: file.mode, reminder: file.reminder, signal: file.signal, next: file.next, signalDone: file.signalDone, rows: file.rows, source: "plan" }, error }
+    if (file) return { plan: { date: ymd, reminder: file.reminder, signal: file.signal, next: file.next, signalDone: file.signalDone, rows: file.rows, source: "plan" }, error }
   } catch (err) {
     error = (err as Error).message
   }

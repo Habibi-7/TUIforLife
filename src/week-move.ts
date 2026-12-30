@@ -4,6 +4,7 @@ import { blockOf, type Verdict } from "./happened.ts"
 import type { Change } from "./log.ts"
 import { blockKey, type CalEvent, dayName, hm, type Kind, nameOf, type Row, rowOf, shortDate, toMin, type Wall } from "./model.ts"
 import { type Actual, carve, checkActual, checkRow, entryOf, known, loadPlan, newPlan, planOf, type PlanFile, readActual, readPlan, syncPlan, writeActual, writePlan } from "./store.ts"
+import { carryTraces } from "./traces.ts"
 
 /** The last minute a block can end: a day's times stop at 23:59. */
 export const LAST = 1439
@@ -80,16 +81,35 @@ export function moveBlock(dir: string, fromDay: string, block: string, toDay: st
   // The new day first: if the second save fails there are two of it, never none.
   const saved = writePlan(dir, planOf(to, { rows: [...to.rows, next] }), change)
   writePlan(dir, planOf(from, { rows: from.rows.filter((_r, k) => k !== i), removed: withoutEvent(from, row) }), change)
-  return next.id !== undefined ? savedAs(saved, next) : (saved.rows.find((r) => r.title === next.title && r.start === next.start && !had.includes(r.id)) ?? next)
+  const there = next.id !== undefined ? savedAs(saved, next) : (saved.rows.find((r) => r.title === next.title && r.start === next.start && !had.includes(r.id)) ?? next)
+  carryTraces(dir, fromDay, block, toDay, blockKey(there))
+  return there
 }
 
-/** A new block. A name you've had before brings its lever and task along. */
-export function addBlock(dir: string, ymd: string, title: string, kind: Kind, start: number, end: number, events: CalEvent[], change: Change): Row {
+/**
+ * Another block like this one, at another time or on another day. It keeps the name, kind, lever and
+ * task: two blocks of one task are two sittings at it, and the task itself stays one. What was said or
+ * done about the first (its calendar event, done, skipped, why) stays with the first.
+ */
+export function copyBlock(dir: string, fromDay: string, block: string, toDay: string, start: number, end: number, events: CalEvent[], change: Change): Row {
+  const no = cantBe(start, end)
+  if (no) throw new Error(no)
+  const from = dayFile(dir, fromDay, events)
+  const row = from.rows[indexIn(from, block)]
+  const to = dayWithEvents(dir, toDay, events)
+  if (to.rows.some((r) => r.title === row.title && r.start === hm(start))) throw new Error(`${row.title} is already there, on ${dayWords(toDay)} at ${hm(start)}`)
+  const next = checkRow(rowOf(row, { start: hm(start), end: hm(end), actual: undefined, event: undefined, moved: undefined, skipped: undefined, missed: undefined, renamed: undefined, why: undefined, id: undefined }))
+  const saved = writePlan(dir, planOf(to, { rows: [...to.rows, next] }), change)
+  return saved.rows.find((r) => r.title === next.title && r.start === next.start) ?? next
+}
+
+/** A new block. A name you've had before brings its lever along, and its task when `card` doesn't say which. */
+export function addBlock(dir: string, ymd: string, title: string, kind: Kind, start: number, end: number, events: CalEvent[], change: Change, card: number | undefined = undefined): Row {
   const no = cantBe(start, end)
   if (no) throw new Error(no)
   const f = dayWithEvents(dir, ymd, events)
   const before = known(dir, ymd).get(nameOf(title))
-  const add = checkRow({ start: hm(start), end: hm(end), title, kind, lever: kind === "lever" ? before?.lever : undefined, card: before?.card })
+  const add = checkRow({ start: hm(start), end: hm(end), title, kind, lever: kind === "lever" ? before?.lever : undefined, card: card ?? before?.card })
   const had = f.rows.map((r) => r.id)
   const saved = writePlan(dir, planOf(f, { rows: [...f.rows, add] }), change)
   return saved.rows.find((r) => r.title === add.title && r.start === add.start && !had.includes(r.id)) ?? add
@@ -111,7 +131,7 @@ function doneSpan(row: Row, ymd: string, now: Wall, entries: Actual[]): { start:
   return { start: Math.max(last, now.min - (end - start), 0), end: Math.max(1, now.min) }
 }
 
-/** d: marks a block done, or takes it back: your own mark goes, and what usman worked out by itself is overruled. Returns what it did. */
+/** d: marks a block done, or not done after all: your own mark goes, and what usman worked out by itself is overruled. A block that isn't over yet is ahead again, not missed. Returns what it did. */
 export function toggleDone(dir: string, ymd: string, block: string, v: Verdict | undefined, now: Wall, events: CalEvent[], change: Change): string {
   if (ymd > now.ymd) throw new Error("that day hasn't happened yet")
   const f = dayFile(dir, ymd, events)
@@ -119,11 +139,12 @@ export function toggleDone(dir: string, ymd: string, block: string, v: Verdict |
   const row = f.rows[i]
   const entries = readActual(dir, ymd).entries
   if (v && v.state === "done") {
-    if (v.how !== "you") {
+    const mine = v.how === "you"
+    if (mine) writeActual(dir, { date: ymd, entries: entries.filter((e) => e.source === "aw" || blockOf(e, f.rows) !== i) }, change)
+    if (!mine || ymd < now.ymd || toMin(row.end) <= now.min) {
       putBlock(dir, ymd, block, { missed: true, skipped: undefined, why: undefined }, events, change)
       return `Not done: ${row.title}.`
     }
-    writeActual(dir, { date: ymd, entries: entries.filter((e) => e.source === "aw" || blockOf(e, f.rows) !== i) }, change)
     return `Unmarked ${row.title}.`
   }
   const saved = putBlock(dir, ymd, block, { missed: undefined, skipped: undefined, why: row.skipped || row.missed ? undefined : row.why }, events, change)

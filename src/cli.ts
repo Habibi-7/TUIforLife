@@ -6,6 +6,7 @@
 // `day` falls back to calendar events already in cache.json.
 import { existsSync, readdirSync, statSync } from "node:fs"
 import { type CalendarSetup, type Config, configOf, configPath, configSources, feedUrl, publicConfig, readConfig, redact, systemTimeZone, validTimeZone, writeConfig } from "./config.ts"
+import { readKeys } from "./connect-web.ts"
 import { compound, curveNote, gameStart } from "./compound.ts"
 import { addDays, blockKey, type Cal, cardUrl, dayProgress, habitStats, hm, longDate, nameOf, nowPosition, type Kind, signalStatus, type Row, rowOf, type Streaks, toMin, type Wall } from "./model.ts"
 import { type AwDay, cleanTitle, labelOf } from "./aw.ts"
@@ -17,7 +18,7 @@ import { describe, readLog } from "./log.ts"
 import { blockOf, type Verdict } from "./happened.ts"
 import { type History, history, saveSeen, verdictsOf } from "./score.ts"
 import { type Fetched, loadCache, mergeEvents, saveCache, sourceOf } from "./sources.ts"
-import { type Actual, carve, checkActual, checkPlan, checkRow, checkRule, DataError, entryOf, findRow, isDate, known, loadPlan, KINDS, MODES, newPlan, planDates, planOf, type PlanFile, privateDir, readActual, readPlan, readRules, readSeen, readStreaks, RESULTS, SOURCES, syncPlanFile, writeActual, writePlan, writeRules, writeStreaks } from "./store.ts"
+import { type Actual, carve, checkActual, checkPlan, checkRow, checkRule, DataError, entryOf, findRow, isDate, kindOf, known, loadPlan, KINDS, newPlan, planDates, planOf, type PlanFile, privateDir, readActual, readPlan, readRules, readSeen, readStreaks, RESULTS, SOURCES, syncPlanFile, writeActual, writePlan, writeRules, writeStreaks } from "./store.ts"
 import { LAYERS, readTraces } from "./traces.ts"
 import { moveBlock, putBlock } from "./week-move.ts"
 
@@ -67,7 +68,6 @@ function dayView(io: Io, ymd: string) {
     date: ymd,
     label: longDate(ymd),
     source,
-    mode: file?.mode ?? null,
     reminder: file?.reminder ?? null,
     signal: file?.signal ?? null,
     next: file?.next ?? null,
@@ -196,7 +196,7 @@ function editPlan(io: Io, a: Args, ymd: string, change: (p: PlanFile) => string)
 }
 
 /** What people type for a lane, as a block's kind. */
-const LANE_NAMES: Record<string, Kind> = { fixed: "fixed", lever: "lever", levers: "lever", habit: "habit", habits: "habit", life: "open", open: "open", buffer: "buffer" }
+const LANE_NAMES: Record<string, Kind> = { fixed: "open", lever: "lever", levers: "lever", habit: "habit", habits: "habit", life: "open", open: "open", buffer: "buffer" }
 /** Row fields from --flags; --lane is --kind in the dashboard's words. */
 function rowFlags(a: Args): Record<string, unknown> {
   const out: Record<string, unknown> = {}
@@ -206,7 +206,7 @@ function rowFlags(a: Args): Record<string, unknown> {
   }
   const lane = flag(a, "lane")
   if (lane !== undefined) {
-    if (!LANE_NAMES[lane.toLowerCase()]) throw new UsageError("--lane takes fixed, lever, habit or life")
+    if (!LANE_NAMES[lane.toLowerCase()]) throw new UsageError("--lane takes lever, habit or life")
     out.kind = LANE_NAMES[lane.toLowerCase()]
   }
   return out
@@ -358,7 +358,7 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   "calendar add": {
-    usage: "usman calendar add NAME (--ics URL|- | --hey ID) [--kind fixed|lever|habit|open|buffer] [--cards on|off] [--color #rrggbb]",
+    usage: "usman calendar add NAME (--ics URL|- | --hey ID) [--kind lever|habit|open|buffer] [--cards on|off] [--color #rrggbb]",
     summary: "Connect a calendar, read-only. --ics takes a private iCal link (Google, Outlook, iCloud…); pass - to read it from stdin so it stays out of shell history. --hey takes a HEY calendar id (needs the hey CLI). Its events become blocks in the --kind lane (default fixed); '(card N)' in a title links card N and makes a lever.",
     run: (a, io) => {
       const name = a.pos.join(" ").trim()
@@ -366,8 +366,9 @@ const COMMANDS: Record<string, Command> = {
       const ics = flag(a, "ics")
       const hey = flag(a, "hey")
       if ((ics === undefined) === (hey === undefined)) throw new UsageError("give one of --ics URL (or -) or --hey ID")
-      const kind = flag(a, "kind") as Kind | undefined
-      if (kind !== undefined && !KINDS.includes(kind)) throw new UsageError(`--kind takes ${KINDS.join(", ")}`)
+      const typed = flag(a, "kind")
+      const kind = typed === undefined ? undefined : (kindOf(typed) ?? undefined)
+      if (typed !== undefined && !kind) throw new UsageError(`--kind takes ${KINDS.join(", ")}`)
       const cardsFlag = flag(a, "cards")
       if (cardsFlag !== undefined && cardsFlag !== "on" && cardsFlag !== "off") throw new UsageError("--cards takes on or off")
       const setup = { name, kind, cards: cardsFlag === undefined ? undefined : cardsFlag === "on", color: flag(a, "color") }
@@ -447,6 +448,9 @@ const COMMANDS: Record<string, Command> = {
         if (c.fizzy) add("fizzy CLI", can(c.fizzy.bin ?? "fizzy"), can(c.fizzy.bin ?? "fizzy") ? `found; usman task import fizzy copies board ${c.fizzy.board}` : `${c.fizzy.bin ?? "fizzy"} not found`)
         add("private windows", true, c.private.patterns.length ? `${c.private.patterns.length} pattern(s) show as "${c.private.label}"` : "none set (optional): usman config set private.patterns '[\"regex\"]'")
         if (c.lastfm) add("Last.fm", can("curl"), can("curl") ? "connected (usman sync-layers brings in a day's songs)" : "needs curl, which wasn't found")
+        const keys = readKeys(io.dataDir)
+        if (keys.garmin) add("Garmin", can("curl"), can("curl") ? "connected (usman sync-layers brings in a day)" : "needs curl, which wasn't found")
+        if (keys.google) add("Google Health", can("curl") && keys.google.refresh !== "", !keys.google.refresh ? "not signed in: usman connect google login" : can("curl") ? "connected (usman sync-layers brings in a day)" : "needs curl, which wasn't found")
         if (c.playing) add("now playing", can("/usr/bin/osascript"), can("/usr/bin/osascript") ? "on, while the dashboard is open" : "only works on a Mac: usman connect playing off")
         // Optional, so a missing program is a note and not a failure.
         const claude = c.ai.bin ?? "claude"
@@ -486,7 +490,7 @@ const COMMANDS: Record<string, Command> = {
       const next = d.rows.find((r) => toMin(r.start) > now.min) ?? null
       const sc = scoreView(shownStreaks(io), now)
       const text = [
-        `${d.label}  ${hm(now.min)}  ${d.mode ?? ""}`.trim(),
+        `${d.label}  ${hm(now.min)}`,
         cur ? `Now   ${cur.title}  ${cur.start}-${cur.end}  ${toMin(cur.end) - now.min}m left` : "Now   free",
         next ? `Next  ${next.title}  ${next.start}` : "Next  nothing else today",
         signalLine(d.signal, d.next, d.signalStatus),
@@ -495,7 +499,7 @@ const COMMANDS: Record<string, Command> = {
         .filter(Boolean)
         .join("\n")
       // `next` here is already the next block, so the signal's next action is `nextAction`.
-      return { data: { date: now.ymd, time: hm(now.min), mode: d.mode, signal: d.signal, signalStatus: d.signalStatus, nextAction: d.next, current: cur, next, progress: d.progress, p: sc.p }, text }
+      return { data: { date: now.ymd, time: hm(now.min), signal: d.signal, signalStatus: d.signalStatus, nextAction: d.next, current: cur, next, progress: d.progress, p: sc.p }, text }
     },
   },
   day: {
@@ -503,7 +507,7 @@ const COMMANDS: Record<string, Command> = {
     summary: "A day's blocks and what really happened: ✓ done, ≈ assumed done, ✗ not done, – skipped, ? nobody said. A time after → is when it really was.",
     run: (a, io) => {
       const d = dayView(io, day(a.pos[0], io.clock()))
-      const head = `${d.label}  ${d.mode ?? ""}  (${d.source === "plan" ? "plan file" : d.source === "calendar-cache" ? "from cached calendar events" : "nothing planned"})`
+      const head = `${d.label}  (${d.source === "plan" ? "plan file" : d.source === "calendar-cache" ? "from cached calendar events" : "nothing planned"})`
       return { data: d, text: [head, signalLine(d.signal, d.next, d.signalStatus), ...d.rows.map(dayLine), ...d.unplanned.filter((e) => e.source !== "aw").map((e) => `+     ${e.start}-${e.end}  unplanned  ${e.title}${because([e.why])}`), d.reminder ? `◆ ${d.reminder}` : ""].filter(Boolean).join("\n") }
     },
   },
@@ -640,7 +644,7 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   add: {
-    usage: "usman add [DATE] NAME SPAN [--lane fixed|lever|habit|life] [--lever LABEL] [--card N] [--cal CAL] [--why TEXT]",
+    usage: "usman add [DATE] NAME SPAN [--lane lever|habit|life] [--lever LABEL] [--card N] [--cal CAL] [--why TEXT]",
     summary: 'Add a block: add "Run" 17:00-18:00, add tomorrow "Deep work" 09:00-10:30 --lane lever. Without --lane it goes where that name went last time, else to levers. (--title, --start, --end and --kind work too.)',
     run: (a, io) => {
       const { ymd, rest } = dated(a, io)
@@ -659,7 +663,7 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   edit: {
-    usage: "usman edit [DATE] BLOCK [SPAN] [--title TEXT] [--lane fixed|lever|habit|life] [--lever ..] [--card ..] [--cal ..] [--skip | --missed] [--why TEXT] [--clear FIELD]",
+    usage: "usman edit [DATE] BLOCK [SPAN] [--title TEXT] [--lane lever|habit|life] [--lever ..] [--card ..] [--cal ..] [--skip | --missed] [--why TEXT] [--clear FIELD]",
     summary: "Change a block, found by name, start time or #position: edit Run 18:00-19:00. --skip: it couldn't happen (gym closed), so it doesn't count. --missed: it didn't happen. --why keeps the reason with the block. A calendar block keeps its new time or title here until the calendar has the same one. --clear unsets lever, card, cal, actual, skipped, missed, why, or moved/renamed (back to the calendar's).",
     run: (a, io) => {
       const { ymd, rest } = dated(a, io)
@@ -745,19 +749,17 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   set: {
-    usage: "usman set [DATE] [--mode Grind|Play] [--reminder TEXT] [--signal TEXT] [--next TEXT] [--signal-status done|open]",
-    summary: "Set the day's mode, footer reminder, signal (today's limiting factor), next (the one action that removes it), or mark the signal done or open again. '' clears a text field. A new signal text starts open.",
+    usage: "usman set [DATE] [--reminder TEXT] [--signal TEXT] [--next TEXT] [--signal-status done|open]",
+    summary: "Set the day's footer reminder, signal (today's limiting factor), next (the one action that removes it), or mark the signal done or open again. '' clears a text field. A new signal text starts open.",
     run: (a, io) =>
       editPlan(io, a, day(a.pos[0], io.clock()), (p) => {
-        const mode = flag(a, "mode")
         const reminder = flag(a, "reminder")
         const signal = flag(a, "signal")
         const next = flag(a, "next")
         const status = flag(a, "signal-status")
-        if (mode === undefined && reminder === undefined && signal === undefined && next === undefined && status === undefined)
-          throw new UsageError("give --mode, --reminder, --signal, --next or --signal-status")
+        if (reminder === undefined && signal === undefined && next === undefined && status === undefined)
+          throw new UsageError("give --reminder, --signal, --next or --signal-status")
         if (status !== undefined && status !== "done" && status !== "open") throw new UsageError("--signal-status takes done or open")
-        if (mode !== undefined) p.mode = MODES.find((m) => m.toLowerCase() === mode.toLowerCase()) ?? mode
         if (reminder !== undefined) p.reminder = reminder.trim() || undefined
         if (signal !== undefined) {
           // A different signal is a new problem: it starts open.
@@ -769,13 +771,13 @@ const COMMANDS: Record<string, Command> = {
           if (!p.signal) throw new DataError("plan.signal", "there is no signal to mark; set one with --signal")
           p.signalDone = status === "done" || undefined
         }
-        const set = [mode !== undefined ? `mode ${p.mode}` : "", reminder !== undefined ? "reminder" : "", signal !== undefined ? "signal" : "", next !== undefined ? "next" : "", status !== undefined ? `signal ${status}` : ""]
+        const set = [reminder !== undefined ? "reminder" : "", signal !== undefined ? "signal" : "", next !== undefined ? "next" : "", status !== undefined ? `signal ${status}` : ""]
         return `Set ${set.filter(Boolean).join(" and ")}.`
       }),
   },
   put: {
     usage: "usman put DATE < plan.json",
-    summary: 'Replace a whole day from JSON on stdin: {"mode": "Grind", "reminder": "...", "signal": "...", "next": "...", "rows": [...]}.',
+    summary: 'Replace a whole day from JSON on stdin: {"reminder": "...", "signal": "...", "next": "...", "rows": [...]}.',
     run: (a, io) => {
       const ymd = day(a.pos[0], io.clock())
       let raw: unknown
@@ -875,12 +877,11 @@ const COMMANDS: Record<string, Command> = {
           private: { label: "what private windows show as", patterns: "regexes on window titles ActivityWatch must never show" },
           units: "km (default) or mi, for workouts imported from now on",
           lastfm: { user: "Last.fm user name", key: "API key (a secret; shown hidden). Set both with usman connect lastfm" },
-          playing: "true to note what the Mac's Music and Spotify apps play while the dashboard is open (usman connect playing on)",
+          playing: "true to note the songs this Mac plays (YouTube in a browser, Spotify, Music) while the dashboard is open (usman connect playing on)",
           ai: { on: "true/false, default true", bin: "the program that answers, default claude", model: "the model it's told to use, optional" },
         },
         plan: {
           file: "<data folder>/plan-YYYY-MM-DD.json",
-          mode: MODES,
           reminder: "text, optional",
           signal: "text, optional: today's limiting factor, one line ('' or null = unset)",
           next: "text, optional: the one next action that removes it, one line ('' or null = unset)",
@@ -916,7 +917,7 @@ const COMMANDS: Record<string, Command> = {
         },
         traces: {
           file: "<data folder>/traces-YYYY-MM-DD.json, what the connectors recorded on the local day it ended. Written by usman import, sync-layers and photo; not for editing",
-          traces: [{ id: "text", layer: LAYERS, start: "UTC ISO", end: "UTC ISO", title: "text", detail: "text", stats: [{ label: "text", value: "text" }], series: "numbers evenly spaced from start to end", seriesName: "text", bands: [{ start: "UTC ISO", end: "UTC ISO", name: "a sleep stage or an app" }], path: "x, y, x, y… from 0 to 1: a route's shape without its place", photo: "a file name in photos/" }],
+          traces: [{ id: "text", layer: LAYERS, start: "UTC ISO", end: "UTC ISO", title: "text", detail: "text", stats: [{ label: "text", value: "text" }], series: "numbers evenly spaced from start to end", seriesName: "text", bands: [{ start: "UTC ISO", end: "UTC ISO", name: "a sleep stage or an app" }], path: "x, y, x, y… from 0 to 1: a route's shape without its place", photo: "a file name in photos/", block: "the id of the block it was put on by hand, or empty: then its time says where it belongs" }],
         },
         log: {
           file: "<data folder>/log/YYYY-MM.jsonl, one event a line, append-only; the first saved version of each day's plan is in log/first/plan-YYYY-MM-DD.json",

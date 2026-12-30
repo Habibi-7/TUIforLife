@@ -4,6 +4,7 @@ import { createDrag, type DragSample, type Frame, type Key, paint, type Rect, te
 import { boxOf, clickAt, drawLine, type Line, lineOf, seg, type Seg, type TextBox, textLines, typeIn } from "./board-text.ts"
 import { complete } from "./form.ts"
 import { shortDate, type Wall } from "./model.ts"
+import type { PartMenu } from "./part.ts"
 import { LAV, S, TXT, within } from "./theme.ts"
 import { type Column, COLUMNS, type Task, type Tasks } from "./tasks.ts"
 import { addComment, addSteps, byTime, changeTask, COLUMN_NAMES, dueOf, dueWord, editStep, friendly, moveStep, moveTask, projectNamed, stepLines, toggleStep } from "./tasks-edit.ts"
@@ -30,8 +31,10 @@ export interface CardHost {
   /** The background of what's picked, for this terminal. */
   bg: () => `#${string}`
   say: (line: string) => void
-  /** Goes to its block, or plans it when it has none. */
+  /** Opens the picker that plans it. */
   plan: (n: number) => void
+  /** Goes to its block, or plans it when it has none. */
+  goPlanned: (n: number) => void
   star: (n: number) => void
   close: () => void
 }
@@ -45,6 +48,8 @@ export interface Card {
   keys: (key: Key, frame: Frame) => boolean
   typing: () => boolean
   hints: () => [string, string][]
+  /** What Space offers on the picked step, or null elsewhere. */
+  menu: () => PartMenu | null
 }
 interface Hit {
   x: number
@@ -315,11 +320,16 @@ export function createCard(host: CardHost): Card {
     shown: (): number => n,
     shut,
     typing: (): boolean => n > 0 && box !== null,
+    menu: (): PartMenu | null => {
+      const s = field === "steps" && !box ? task()?.steps[step] : undefined
+      if (!s) return null
+      return { title: s.text, lines: [["d", s.done ? "Not done after all" : "Done"], ["e", "Change it"], ["n", "Add a step"], ["K", "Move it up"], ["J", "Move it down"], ["D", "Delete it"]], x: area.x + 6, y: area.y + 4 }
+    },
     hints: (): [string, string][] => {
       const tail: [string, string][] = [["tab", "next part"], ["↑↓", "field"], ["esc", "close"]]
-      if (field === "comment") return [["⏎", "post"], ["alt+⏎", "new line"], ...tail]
+      if (field === "comment") return [["⏎", "post"], ["⌥⏎", "new line"], ...tail]
       if (field === "column") return [["←→", "move it"], ["*", "star"], ["p", "plan"], ...tail]
-      if (field === "steps" && !box) return [["space", "check"], ["⏎", "edit"], ["a", "add"], ["D", "remove"], ["shift+↑↓", "reorder"], ...tail]
+      if (field === "steps" && !box) return [["d", "done"], ["space", "menu"], ["⏎", "edit"], ["n", "new"], ["D", "delete"], ["⇧+arrows", "move it"], ...tail]
       if (field === "steps") return [["⏎", step >= (task()?.steps.length ?? 0) ? "add it" : "save"], ...tail]
       if (field === "notes") return [["⏎", "new line"], ...tail]
       return [["⏎", "save"], ...tail]
@@ -359,7 +369,7 @@ export function createCard(host: CardHost): Card {
       const at = typed.findIndex((l) => l.cursor >= 0)
       const skip = Math.max(0, Math.min(typed.length - room, at < 0 ? 0 : at - room + 1))
       const top = r.y + r.rows - room - 1
-      const rule = commenting ? S.play : S.faint
+      const rule = commenting ? S.score : S.faint
       const label = commenting && draft.trim() ? " ⏎ post " : ""
       text(frame, x, top, "─".repeat(Math.max(0, w - label.length - 1)) + label + "─", commenting ? { fg: "#4750b0" } : S.hourRule, r)
       if (label) text(frame, x + w - label.length - 1, top, label, S.score, r)
@@ -416,7 +426,7 @@ export function createCard(host: CardHost): Card {
         if (h.act === "close") host.close()
         else if (h.act === "star") host.star(n)
         else if (h.act === "plan") {
-          if (save()) host.plan(n)
+          if (save()) host.goPlanned(n)
         } else if (h.act === "column") {
           focus("column")
           let cx = LABEL
@@ -527,8 +537,8 @@ export function createCard(host: CardHost): Card {
       else if (ch === "p") host.plan(n)
       else if (field === "column") {
         const i = COLUMNS.indexOf(t.column)
-        if (key.name === "left" || ch === "h" || ch === "H") toColumn(COLUMNS[Math.max(0, i - 1)])
-        else if (key.name === "right" || ch === "l" || ch === "L") toColumn(COLUMNS[Math.min(COLUMNS.length - 1, i + 1)])
+        if (key.name === "left" || ch === "H") toColumn(COLUMNS[Math.max(0, i - 1)])
+        else if (key.name === "right" || ch === "L") toColumn(COLUMNS[Math.min(COLUMNS.length - 1, i + 1)])
         else if (key.name === "up" || ch === "k") neighbor(-1)
         else if (key.name === "down" || ch === "j" || key.name === "enter") neighbor(1)
         else return false
@@ -538,9 +548,9 @@ export function createCard(host: CardHost): Card {
         if (step > 0) focus("steps", step - 1)
         else neighbor(-1)
       } else if (key.name === "down" || ch === "j") focus("steps", step + 1)
-      else if (ch === " " || ch === "d") check(step)
+      else if (ch === "d") check(step)
       else if (key.name === "enter" || ch === "e") editPicked()
-      else if (ch === "a" || ch === "n") focus("steps", t.steps.length)
+      else if (ch === "n") focus("steps", t.steps.length)
       else if (ch === "D" || key.name === "delete" || key.name === "backspace") drop(step)
       else return false
       return true

@@ -96,7 +96,7 @@ function keyed<T>(item: string, before: T[], after: T[], key: (x: T) => string):
   return out
 }
 
-const DAY_FIELDS = ["mode", "reminder", "signal", "next", "signalDone", "removed"] as const
+const DAY_FIELDS = ["reminder", "signal", "next", "signalDone", "removed"] as const
 
 /** A plan's changes: day-level fields, then blocks by their permanent id. */
 export function diffPlan(before: PlanFile | null, after: PlanFile): Diff[] {

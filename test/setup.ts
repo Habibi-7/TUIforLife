@@ -10,9 +10,9 @@ export const TEST_CONFIG: Config = checkConfig({
   start: "2026-12-08",
   hey: {
     calendars: {
-      "101": { name: "School", kind: "fixed", cards: false },
-      "102": { name: "Self-Study", kind: "fixed" },
-      "103": { name: "Work", kind: "fixed" },
+      "101": { name: "School", kind: "open", cards: false },
+      "102": { name: "Self-Study", kind: "open" },
+      "103": { name: "Work", kind: "open" },
       "104": { name: "Personal", kind: "open" },
     },
   },

@@ -16,7 +16,7 @@ export interface Cache {
   calendar: { events: CalEvent[]; fetchedAt: number }
   layout: Layout
 }
-/** The sizes dragged by hand, in cells; null is automatic. Kept with the cache: losing them costs nothing. */
+/** The sizes dragged by hand, in cells (null is automatic), and whether the key hints show. Kept with the cache: losing them costs nothing. */
 export interface Layout {
   /** The side panel's width, and the curve's height in it. */
   side: number | null
@@ -25,6 +25,10 @@ export interface Layout {
   strip: number | null
   /** Minutes per row in the lanes. */
   zoom: number | null
+  /** How many days the levers and habits show; 14 when not set. */
+  days: number | null
+  /** Whether the key hints take the bottom row (s). */
+  hints: boolean
 }
 /** A calendar fetch: the events, which sources answered, and what went wrong with the rest. */
 export interface Fetched {
@@ -170,6 +174,14 @@ export function openUrl(url: string): Promise<void> {
   return run(platform() === "darwin" ? "/usr/bin/open" : "xdg-open", [url], 5000).then(() => undefined)
 }
 
+/** The Mac's own window for choosing files, for pictures: their paths, or none when it was closed. */
+export function pickPictures(): Promise<string[]> {
+  const script = ["activate", 'set picked to choose file with prompt "Add photos to this event" of type {"public.image"} with multiple selections allowed', 'set out to ""', "repeat with f in picked", "set out to out & POSIX path of f & linefeed", "end repeat", "return out"]
+  return run("/usr/bin/osascript", script.flatMap((l) => ["-e", l]), 10 * 60000)
+    .then((out) => out.split("\n").filter((p) => p.startsWith("/")))
+    .catch((): string[] => [])
+}
+
 export function loadCache(dataDir: string): Cache {
   const c = readJson<Partial<Cache>>(join(dataDir, "cache.json"), {})
   // An older cache (from before sources were tagged) is dropped: it's only a cache.
@@ -178,7 +190,7 @@ export function loadCache(dataDir: string): Cache {
   const l = c.layout
   return {
     calendar: events,
-    layout: { side: size(l?.side), chart: size(l?.chart), strip: size(l?.strip), zoom: size(l?.zoom) },
+    layout: { side: size(l?.side), chart: size(l?.chart), strip: size(l?.strip), zoom: size(l?.zoom), days: size(l?.days), hints: l?.hints === true },
   }
 }
 

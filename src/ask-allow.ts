@@ -18,16 +18,17 @@ export interface Allowed {
 const PLAN = ["title", "lane", "lever", "card", "why"]
 const TASK = ["project", "due", "notes"]
 export const ALLOWED: Allowed[] = [
-  { name: "add", usage: "add DATE NAME START-END [--lane fixed|lever|habit|life] [--lever LABEL] [--card TASK_NUMBER] [--why TEXT]", flags: ["lane", "lever", "card", "why"], bare: [], reads: false, removes: false },
-  { name: "edit", usage: "edit DATE BLOCK [START-END] [--title TEXT] [--lane fixed|lever|habit|life] [--lever LABEL] [--card TASK_NUMBER] [--skip | --missed] [--why TEXT] [--clear lever|card|skipped|missed|why]", flags: [...PLAN, "clear"], bare: ["skip", "missed"], reads: false, removes: false },
+  { name: "add", usage: "add DATE NAME START-END [--lane lever|habit|life] [--lever LABEL] [--card TASK_NUMBER] [--why TEXT]", flags: ["lane", "lever", "card", "why"], bare: [], reads: false, removes: false },
+  { name: "edit", usage: "edit DATE BLOCK [START-END] [--title TEXT] [--lane lever|habit|life] [--lever LABEL] [--card TASK_NUMBER] [--skip | --missed] [--why TEXT] [--clear lever|card|skipped|missed|why]", flags: [...PLAN, "clear"], bare: ["skip", "missed"], reads: false, removes: false },
   { name: "move", usage: "move BLOCK NEW_DATE [START | START-END] --from DATE   (to another day; the block keeps everything else)", flags: ["from", "why"], bare: [], reads: false, removes: false },
   { name: "rm", usage: "rm DATE BLOCK", flags: ["why"], bare: [], reads: false, removes: true },
   { name: "did", usage: "did DATE BLOCK [START-END]   or   did DATE START-END TITLE   (what really happened; never the future)", flags: ["for", "why"], bare: [], reads: false, removes: false },
-  { name: "set", usage: "set DATE [--mode Grind|Play] [--reminder TEXT] [--signal TEXT] [--next TEXT] [--signal-status done|open]", flags: ["mode", "reminder", "signal", "next", "signal-status"], bare: [], reads: false, removes: false },
+  { name: "did rm", usage: "did rm DATE START-END   (clears what was written down for that time)", flags: [], bare: [], reads: false, removes: true },
+  { name: "set", usage: "set DATE [--reminder TEXT] [--signal TEXT] [--next TEXT] [--signal-status done|open]", flags: ["reminder", "signal", "next", "signal-status"], bare: [], reads: false, removes: false },
   { name: "habit add", usage: "habit add NAME [--card TASK_NUMBER]", flags: ["card"], bare: [], reads: false, removes: false },
-  { name: "task add", usage: "task add TITLE [--column inbox|next|doing|later] [--project NAME] [--due DATE] [--notes TEXT] [--star] [--step TEXT, repeatable]", flags: [...TASK, "column", "step"], bare: ["star"], reads: false, removes: false },
+  { name: "task add", usage: "task add TITLE [--column not-now|maybe|today|in-progress|habits] [--project NAME] [--due DATE] [--notes TEXT] [--star] [--step TEXT, repeatable]", flags: [...TASK, "column", "step"], bare: ["star"], reads: false, removes: false },
   { name: "task edit", usage: "task edit N [--title TEXT] [--project NAME] [--due DATE] [--notes TEXT] [--star on|off]", flags: [...TASK, "title", "star"], bare: [], reads: false, removes: false },
-  { name: "task move", usage: "task move N inbox|next|doing|done|later", flags: [], bare: [], reads: false, removes: false },
+  { name: "task move", usage: "task move N not-now|maybe|today|in-progress|habits|done", flags: [], bare: [], reads: false, removes: false },
   { name: "task done", usage: "task done N", flags: [], bare: [], reads: false, removes: false },
   { name: "task step", usage: "task step N TEXT   (adds one step)", flags: [], bare: [], reads: false, removes: false },
   { name: "task check", usage: "task check N STEP_NUMBER", flags: [], bare: [], reads: false, removes: false },

@@ -8,11 +8,11 @@ import { createTestApp } from "tui"
 import { heyEvent, must, quiet, TEST_CONFIG } from "./setup.ts"
 import { weekData } from "./week-data.ts"
 import { by } from "../src/log.ts"
-import { type CalEvent, makeClock, type Row, rowOf, toMin } from "../src/model.ts"
+import { blockKey, type CalEvent, makeClock, type Row, rowOf, toMin } from "../src/model.ts"
 import { checkRow, planOf, planPath, readActual, readPlan, syncPlan, writePlan } from "../src/store.ts"
 import { createUsman } from "../src/view.ts"
 import { busy, placeDay } from "../src/week-lay.ts"
-import { addBlock, moveBlock } from "../src/week-move.ts"
+import { addBlock, copyBlock, moveBlock } from "../src/week-move.ts"
 import { createWeek } from "../src/week.ts"
 
 const [MON, TUE, WED, THU, FRI, SAT, SUN] = ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"]
@@ -147,7 +147,7 @@ test("the week shows seven days, the numbers, the verdicts, and red now on today
   assert.match(top, /this week +levers 4h of 18h done .* 41% full/)
   assert.match(app.screen()[at("Mon 7").y + 1], /7h40.*free/)
   assert.match(app.screen()[at("Thesis chapter").y], /Thesis chapter +✓/)
-  assert.match(app.screen()[at("Report update").y], /Report update +\?/)
+  assert.match(app.screen()[at("Report update").y], /Report update +(│|$)/, "no sign when nobody said")
   assert.equal(app.cell(at("Wed 9").x, at("Wed 9").y).fg, "#ff4d5e")
   const now = app.screen().findIndex((l) => l.startsWith(" 13:30"))
   assert.ok(now > y("13:00"))
@@ -173,6 +173,52 @@ test("dragging a block to another day shows where it lands, saves both days, and
   assert.ok(app.find("Sun Dec 13  Usman project  12:00-15:00"), "it stays selected")
   app.press("u")
   assert.deepEqual([JSON.stringify(readPlan(d, SAT)), existsSync(planPath(d, SUN))], before)
+})
+
+test("⌥ while dragging, or c, leaves a copy there: same task, its own block, and u takes it off", () => {
+  const { d, app, mouse, x, row, usman } = setup()
+  const sat = app.screen().findIndex((l) => l.lastIndexOf("Usman project") > x("Sat 12") - 2)
+  const first = row(SAT, "Usman project")
+  const drop = (code: number, key: string) => {
+    mouse(code, x("Sat 12") + 2, sat)
+    mouse(32 + code, x("Sun 13") + 2, sat + 4)
+    if (key) app.press(key)
+    assert.ok(app.find("+ Usman project"), "it says it's a copy")
+    mouse(code, x("Sun 13") + 2, sat + 4, true)
+  }
+  for (const [code, key] of [[8, ""], [4, ""], [0, "c"]] as [number, string][]) {
+    drop(code, key)
+    const copy = row(SUN, "Usman project")
+    assert.equal(copy.start, "12:00")
+    assert.deepEqual([copy.kind, copy.lever, copy.card], [first.kind, first.lever, first.card])
+    assert.equal(row(SAT, "Usman project").start, first.start, "the first one stays")
+    assert.ok(copy.id && copy.id !== row(SAT, "Usman project").id, "it's a block of its own")
+    assert.equal(usman.state.drag, null)
+    app.press("u")
+    assert.equal(existsSync(planPath(d, SUN)), false)
+  }
+  // c twice in one drag moves it after all.
+  mouse(0, x("Sat 12") + 2, sat)
+  mouse(32, x("Sun 13") + 2, sat + 4)
+  app.press("c")
+  app.press("c")
+  mouse(0, x("Sun 13") + 2, sat + 4, true)
+  assert.ok(!titles(d, SAT).some((t) => t.includes("Usman project")))
+})
+
+test("a copy leaves the calendar event, done, skipped and why with the first; c won't put the same block there twice", () => {
+  const d = weekData()
+  const plan = must(readPlan(d, SAT), "the plan")
+  const at = plan.rows.findIndex((r) => r.title === "Usman project")
+  const rows = plan.rows.map((r, i) => (i === at ? rowOf(r, { card: 7, event: "hey:1", moved: true, skipped: true, why: "No signal" }) : r))
+  writePlan(d, planOf(plan, { rows }), by("you"))
+  const was = must(readPlan(d, SAT), "the plan").rows[at]
+  const start = toMin(was.start)
+  const got = copyBlock(d, SAT, blockKey(was), SUN, start, start + 60, [], by("you"))
+  assert.deepEqual([got.card, got.event, got.moved, got.skipped, got.why], [7, undefined, undefined, undefined, undefined])
+  assert.deepEqual(must(readPlan(d, SAT), "the plan").rows[at], was)
+  assert.throws(() => copyBlock(d, SAT, blockKey(was), SUN, start, start + 60, [], by("you")), /already there/)
+  assert.throws(() => copyBlock(d, SAT, blockKey(was), SUN, 1400, 1460, [], by("you")), /past midnight/)
 })
 
 test("dragging a calendar block says the calendar still has the old time; its last row changes the end", () => {
@@ -229,8 +275,9 @@ test("dragging over an empty stretch names a block in place; Enter saves it, Esc
   app.type("Walk")
   app.press("tab")
   app.press("tab")
+  app.press("tab")
   app.press("enter")
-  assert.deepEqual([row(SUN, "Walk").start, row(SUN, "Walk").kind], ["11:30", "fixed"])
+  assert.deepEqual([row(SUN, "Walk").start, row(SUN, "Walk").kind], ["11:30", "open"])
 })
 
 test("keys: arrows select, Shift+arrows and , . - = move, d x D mean what they do on the day page", () => {
@@ -255,8 +302,8 @@ test("keys: arrows select, Shift+arrows and , . - = move, d x D mean what they d
   assert.equal(row(THU, "Weekly report").start, "15:00")
 })
 
-test("d marks a past block done and takes it back", () => {
-  const { d, app } = setup()
+test("d marks a past block done, and d again not done", () => {
+  const { d, app, row } = setup()
   app.press("left")
   for (let k = 0; k < 8; k++) app.press("up")
   app.press("down")
@@ -267,6 +314,11 @@ test("d marks a past block done and takes it back", () => {
   assert.ok(app.find("✓ done"))
   app.press("d")
   assert.ok(!readActual(d, TUE).entries.some((e) => e.title === "Report update"))
+  assert.equal(row(TUE, "Report update").missed, true)
+  assert.ok(app.find("✗ not done"))
+  app.press("u")
+  assert.ok(app.find("✓ done"), "one u takes back the whole press")
+  assert.equal(row(TUE, "Report update").missed, undefined)
 })
 
 test("[ ] and the words up top change the week, which slides over and comes to rest", () => {
@@ -279,7 +331,7 @@ test("[ ] and the words up top change the week, which slides over and comes to r
   assert.ok(app.find("next week"))
   assert.ok(app.find("Nothing planned this week."))
   app.click(at("‹ earlier").x, at("‹ earlier").y)
-  app.press("pageup")
+  app.press("[")
   rest()
   assert.ok(app.find("last week"))
   app.press("t")
@@ -328,12 +380,12 @@ test("the wheel scrolls the hours; over them, or with z and Z, it zooms; 0 reset
 
 test("asking can point at blocks and days", () => {
   const d = weekData()
-  const week = createWeek({ dataDir: d, clock: makeClock(`${WED}T13:30`), say: () => {}, redraw: () => {}, change: () => true, goBlock: () => {}, planTask: () => {}, close: () => {}, events: () => [] })
+  const week = createWeek({ dataDir: d, clock: makeClock(`${WED}T13:30`), say: () => {}, redraw: () => {}, change: () => true, goBlock: () => {}, editBlock: () => {}, close: () => {}, events: () => [] })
   week.show(FRI)
   createTestApp({ columns: 140, rows: 40, view: (f) => week.draw(f, f.rect), keys: () => false })
   const things = week.things()
   assert.equal(things.filter((t) => t.kind === "day").length, 7)
-  const exam = must(things.find((t) => t.ref === `${FRI} 11:00`), "the exam prep")
+  const exam = must(things.find((t) => t.text.includes("11:00-13:30 Calculus")), "the exam prep")
   assert.deepEqual([exam.kind, exam.text], ["block", "Fri Dec 11 11:00-13:30 Calculus exam prep"])
   for (const t of things) assert.ok(t.x >= 0 && t.rows > 0 && t.x + t.columns <= 140 && t.y + t.rows <= 40, JSON.stringify(t))
 })
@@ -354,4 +406,30 @@ test("any size, no data, and a broken file draw without a crash; a broken day sa
   assert.ok(titles(d, FRI).length === 4)
   const empty = setup(100, 30, join(d, "none"))
   assert.ok(empty.app.find("Nothing planned this week."))
+})
+
+test("pointing at the week shows that row's time in the hours column, and a double-click there starts at it", () => {
+  const { app, mouse, x, y } = setup()
+  const column = () => app.screen().map((l) => l.slice(0, 6).trim())
+  const sat = x("Sat 12") + 3
+  const row = y("16:00") + 1
+  const before = app.screen()
+  mouse(35, sat, row)
+  assert.equal(column()[row], "16:30")
+  assert.equal(app.cell(1, row).fg, "#ffffff")
+  assert.deepEqual(app.screen().map((l) => l.slice(6)), before.map((l) => l.slice(6)), "nothing else moves")
+  mouse(35, sat, y("13:00") + 1)
+  assert.equal(column()[y("13:00") + 1], "13:30", "over the now row")
+  mouse(35, sat, 0)
+  assert.deepEqual(app.screen(), before, "off the grid")
+  // Zoomed in, rows are finer than the quarter hours a new block starts on: the time shown is still the one used.
+  app.press("z")
+  app.press("z")
+  const fine = y("14:00") + 2
+  mouse(35, sat, fine)
+  const shown = column()[fine]
+  assert.match(shown, /^14:(15|30)$/)
+  app.click(sat, fine)
+  app.click(sat, fine)
+  assert.ok(app.find(`${shown}-`), `it starts at ${shown}`)
 })

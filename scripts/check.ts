@@ -6,7 +6,7 @@
 // - Blocks and plans are copied only with rowOf and planOf.
 // Node runs .ts files without checking their types, so without this nothing ever does.
 import { execFile } from "node:child_process"
-import { readdirSync, readFileSync } from "node:fs"
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
@@ -42,24 +42,16 @@ const nodeOnly = [
   ...readdirSync(join(root, "test")).filter((f) => f.endsWith(".ts")).map((f) => `test/${f}`),
   ...readdirSync(join(root, "scripts")).filter((f) => f.endsWith(".ts")).map((f) => `scripts/${f}`),
 ]
-// Four at a time: each is a compiler using several cores, and twenty at once stall the machine.
-const jobs = [() => coverage("app.ts", ["divergences"]), ...nodeOnly.map((f) => () => coverage(f, []))]
-const results: { failed: boolean; diagnostics: Diagnostic[] }[] = []
-let next = 0
-await Promise.all(
-  Array.from({ length: 4 }, async () => {
-    while (next < jobs.length) {
-      const i = next++
-      results[i] = await jobs[i]()
-    }
-  }),
-)
-const [app, ...rest] = results
+// Tests and scripts are checked together, as one program: one compiler each took minutes after a
+// change to src/, which every one of them imports.
+const all = join(root, "scripts", `.check-${process.pid}.tmp.ts`)
+writeFileSync(all, nodeOnly.map((f) => `import "../${f}"\n`).join(""))
+const [app, rest] = await Promise.all([coverage("app.ts", ["divergences"]), coverage(all, [])]).finally(() => rmSync(all, { force: true }))
 
 const problems: string[] = []
 for (const d of app.diagnostics) if (d.severity === "error" || d.category === "divergence") problems.push(`${where(d)}: ${d.code} ${d.message}`)
 if (app.failed && !problems.length) problems.push("app.ts: scriptc coverage --fail-on divergences failed; run it to see why")
-for (const r of rest) for (const d of typeErrors(r.diagnostics)) problems.push(`${where(d)}: ${d.code} ${d.message}`)
+for (const d of typeErrors(rest.diagnostics)) problems.push(`${where(d)}: ${d.code} ${d.message}`)
 // A block or a day's plan is copied only with rowOf (model.ts) or planOf (store.ts): a literal
 // that lists the fields again misses the next field added, and may list them in another order.
 const COPIES = [

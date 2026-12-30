@@ -19,7 +19,7 @@ const empty = (): Streaks => ({ levers: { days: [] }, habits: [] })
 const day = (date: string, rows: Row[], entries: Actual[] = []): DayMarks => ({ date, rows, entries })
 
 test("a lever day is its lever blocks marked done, out of those that count", () => {
-  const rows = [block("09:00", "10:00", "Report", "lever"), block("10:00", "11:00", "Study", "lever"), block("10:00", "11:00", "Gym", "fixed")]
+  const rows = [block("09:00", "10:00", "Report", "lever"), block("10:00", "11:00", "Study", "lever"), block("10:00", "11:00", "Gym", "open")]
   assert.equal(leverDay(day("2026-12-08", rows), NOON)?.score, 0, "nothing marked: 0")
   assert.equal(leverDay(day("2026-12-08", rows, [did("09:00", "10:00", "Report")]), NOON)?.score, 0.5)
   assert.equal(leverDay(day("2026-12-08", rows, [did("09:00", "10:00", "Report", "aw")]), NOON)?.score, 0, "ActivityWatch's guess doesn't count")
@@ -86,17 +86,17 @@ test("dashboard: d on a lever raises today's score at once; x skips a block and 
   const usman = createUsman({ dataDir: dir, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
   // Six levers today, two of them over by 13:30. All six count, so nothing is 100% while some are ahead.
-  must(app.find("levers 0%, 6 left"), "all six before")
+  must(app.find("2026   0%"), "all six before, in the header")
   app.press("up") // Calculus → Usman project
   app.press("d")
-  must(app.find("levers 17%, 5 left"), "1 of 6 after d")
+  must(app.find("2026   17%"), "1 of 6 after d")
   app.press("up") // → Lunch
   app.press("up") // → Library Job: weekly report
   app.press("x")
   app.press("enter") // no reason
-  must(app.find("levers 20%, 4 left"), "1 of 5 after x on the report")
+  must(app.find("2026   20%"), "1 of 5 after x on the report")
   const report = must(readPlan(dir, "2026-12-09")?.rows.find((r) => r.title === "Library Job: weekly report"), "the report block")
   assert.equal(report.skipped, true)
   app.press("x")
-  must(app.find("levers 17%, 5 left"), "x again counts it again")
+  must(app.find("2026   17%"), "x again counts it again")
 })

@@ -7,9 +7,11 @@ import type { AllOf } from "./model.ts"
 import { zoned } from "./model.ts"
 import { DataError, isDate, writeSecure } from "./store.ts"
 
-/** Where a task stands. Later is out of the way until you want it. */
-export type Column = "inbox" | "next" | "doing" | "done" | "later"
-export const COLUMNS: Column[] = ["inbox", "next", "doing", "done", "later"]
+/** Where a task stands, in the board's order. */
+export type Column = "not-now" | "maybe" | "today" | "in-progress" | "habits" | "done"
+export const COLUMNS: Column[] = ["not-now", "maybe", "today", "in-progress", "habits", "done"]
+/** What the columns were called at first: a file from then still opens, and is saved with the new names. */
+const OLD_COLUMNS: Record<string, Column> = { later: "not-now", inbox: "maybe", next: "today", doing: "in-progress" }
 
 export interface TaskStep {
   text: string
@@ -94,7 +96,7 @@ function checkTask(raw: Record<string, unknown>, where: string): Task {
   if (!raw || typeof raw !== "object") throw new DataError(where, "must be an object")
   const n = Number(raw.n)
   if (!Number.isInteger(n) || n <= 0) throw new DataError(`${where}.n`, "must be a positive number")
-  const column = raw.column as Column
+  const column = OLD_COLUMNS[String(raw.column)] ?? (raw.column as Column)
   if (!COLUMNS.includes(column)) throw new DataError(`${where}.column`, `must be one of ${COLUMNS.join(", ")}`)
   const due = line(raw.due, `${where}.due`)
   if (due !== undefined && !isDate(due)) throw new DataError(`${where}.due`, "must be a date, YYYY-MM-DD")

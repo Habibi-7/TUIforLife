@@ -5,7 +5,7 @@ import { addDays, dayName, hm, pad, shortDate, type Wall, weekday, zoned } from 
 import { DataError, isDate } from "./store.ts"
 import { type Column, type Comment, type Task, taskOf, type Tasks, type TaskStep } from "./tasks.ts"
 
-export const COLUMN_NAMES: Record<Column, string> = { inbox: "Inbox", next: "Next", doing: "Doing", done: "Done", later: "Later" }
+export const COLUMN_NAMES: Record<Column, string> = { "not-now": "Not now", maybe: "Maybe", today: "Today", "in-progress": "In progress", habits: "Habits", done: "Done" }
 
 /** A wall time as an instant, ISO UTC. Goes through the clock, so a faked one gives faked stamps. */
 export function instantOf(w: Wall): string {
@@ -83,9 +83,9 @@ export function moveTask(t: Tasks, n: number, column: Column, before: number, at
   if (i < 0) return { next: t.next, tasks: rest.concat([task]) }
   return { next: t.next, tasks: rest.slice(0, i).concat([task], rest.slice(i)) }
 }
-/** Done, or back to Next when it already was. */
+/** Done, or back to Today when it already was. */
 export function toggleDone(t: Tasks, n: number, at: string): Tasks {
-  return moveTask(t, n, findTask(t, n).column === "done" ? "next" : "done", 0, at)
+  return moveTask(t, n, findTask(t, n).column === "done" ? "today" : "done", 0, at)
 }
 export function removeTask(t: Tasks, n: number): Tasks {
   findTask(t, n)

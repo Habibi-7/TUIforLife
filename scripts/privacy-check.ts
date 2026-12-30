@@ -11,7 +11,7 @@ const files = String(execFileSync("git", ["ls-files", "-co", "--exclude-standard
 const problems: string[] = []
 
 // Files that are someone's data, wherever they are (examples/ holds the made-up sample).
-const DATA_FILE = /(^|\/)(plan-\d{4}-\d{2}-\d{2}\.json|actual-\d{4}-\d{2}-\d{2}\.json|traces-\d{4}-\d{2}-\d{2}\.json|streaks\.json|tasks\.json|import-fizzy\.json|rules\.json|config\.json|cache\.json|\.env(\..*)?)$|(^|\/)log\/.*\.jsonl?$/
+const DATA_FILE = /(^|\/)(plan-\d{4}-\d{2}-\d{2}\.json|actual-\d{4}-\d{2}-\d{2}\.json|traces-\d{4}-\d{2}-\d{2}\.json|streaks\.json|tasks\.json|import-fizzy\.json|rules\.json|config\.json|connections\.json|cache\.json|\.env(\..*)?)$|(^|\/)log\/.*\.jsonl?$/
 for (const f of files) if (DATA_FILE.test(f) && !f.startsWith("examples/data/")) problems.push(`${f}: looks like personal data; keep it out of the repo`)
 
 const ALLOWED_EMAILS = /^(noreply@anthropic\.com|[^@]+@example\.(com|org|net)|[^@]+@users\.noreply\.github\.com)$/i

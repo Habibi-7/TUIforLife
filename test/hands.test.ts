@@ -1,5 +1,5 @@
 // Using it by hand and knowing by itself: adding, changing, removing and logging from the
-// screen, undo, the questions, and what counts as proof that a block happened.
+// screen, undo, marking any day, and what counts as proof that a block happened.
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { cpSync, mkdtempSync } from "node:fs"
@@ -10,7 +10,8 @@ import { TEST_CONFIG, fetched, heyEvent, must } from "./setup.ts"
 import { runCli } from "../src/cli.ts"
 import { AWAY, blockOf, judge, learn, type Trust } from "../src/happened.ts"
 import { makeClock, rowOf, type Row } from "../src/model.ts"
-import { type Actual, readActual, readPlan, type SeenFile, syncPlanFile } from "../src/store.ts"
+import { by } from "../src/log.ts"
+import { type Actual, newPlan, planOf, readActual, readPlan, type SeenFile, syncPlanFile, writePlan, writeSeen } from "../src/store.ts"
 import { createUsman } from "../src/view.ts"
 
 const DAY = "2026-12-09"
@@ -98,18 +99,20 @@ test("a lever is red wherever it came from; a habit is bright blue", () => {
   app.type("Call home")
   app.press("enter")
   assert.equal(color(), "#ff8a95")
-  app.press("3")
+  app.press("space")
+  app.press("2")
   assert.equal(color(), "#9aa5ff")
 })
 
-test("one key each: move, resize, lane, delete, and undo in order", () => {
+test("one key each: move, resize, delete, and the kind from the menu, and undo in order", () => {
   const { app, row } = open()
   const t = "Calculus exam prep"
   app.press(".")
   assert.deepEqual([row(t)!.start, row(t)!.end], ["13:35", "14:35"])
   app.press("=")
   assert.equal(row(t)!.end, "14:50")
-  app.press("3")
+  app.press("space")
+  app.press("2")
   assert.equal(row(t)!.kind, "habit")
   app.press("D")
   assert.equal(row(t), undefined)
@@ -132,25 +135,47 @@ test("l logs the real time of a block, whatever it was called; logging again cor
   assert.deepEqual([seen.outcome, seen.happened[0].start], ["done", "09:10"], "the plan keeps 12:45, the log says when")
 })
 
-test("c asks about each block nobody answered for: y, n, then none left", () => {
-  const { d, app } = open()
-  assert.ok(app.find("? 2 to confirm: press c"))
-  app.press("c")
-  assert.ok(app.find("Did you do "))
-  assert.ok(app.find("2 to go."))
-  app.press("y")
-  assert.ok(app.find("Last one."))
-  app.press("u")
-  assert.ok(app.find("2 to go."), "undo asks it again")
-  app.press("y")
-  app.press("n")
-  app.press("enter")
-  assert.ok(!app.find("to confirm"))
-  const got = cli(d, ["day"]).json.rows.filter((r: Row) => r.kind === "lever" && r.end <= "13:30").map((r: { outcome: string }) => r.outcome)
-  assert.deepEqual(got.sort(), ["done", "missed"])
+/** Windows that name the Report block for 40 of its 60 minutes: the computer saw it happen. */
+const sawReport = (date: string): SeenFile => ({ date, until: 1440, entries: [{ start: "10:00", end: "10:40", title: "Report", source: "aw", block: "b_report" }] })
+
+test("d on an earlier day: done, not done, done again, whoever said so before, on every page; u takes each back", () => {
+  const TUE = "2026-12-08"
+  for (const keys of [[], ["V"], ["tab"], ["W"]]) {
+    for (const seen of [false, true]) {
+      const { d, app } = open()
+      writePlan(d, planOf(newPlan(TUE), { rows: [rowOf({ start: "10:00", end: "11:00", title: "Report", kind: "lever" }, { id: "b_report" })] }), by("you"))
+      if (seen) writeSeen(d, sawReport(TUE))
+      const outcome = () => cli(d, ["day", TUE]).json.rows[0].outcome
+      const where = `${keys.join("") || "day"}, ${seen ? "seen by the computer" : "nobody said"}`
+      if (keys[0] === "W") {
+        app.press("W")
+        app.press("left")
+      } else {
+        app.press("left")
+        for (const k of keys) app.press(k)
+      }
+      const first = seen ? "done" : "ask"
+      assert.equal(outcome(), first, where)
+      const after = seen ? ["missed", "done", "missed"] : ["done", "missed", "done"]
+      for (const [i, want] of after.entries()) {
+        app.press("d")
+        assert.equal(outcome(), want, `${where}: press ${i + 1}`)
+      }
+      for (const want of [after[1], after[0], first]) {
+        app.press("u")
+        assert.equal(outcome(), want, `${where}: undone`)
+      }
+    }
+  }
 })
 
-test("why: on a new block, on a log, and asked for after a skip or a no", () => {
+test("nobody is asked about a past block: no sign, no line about it", () => {
+  const { app } = open()
+  const screen = app.screen().join("\n")
+  assert.ok(!screen.includes("confirm") && !screen.includes("? Usman project"))
+})
+
+test("why: on a new block, on a log, and asked for after a skip", () => {
   const { d, app, row } = open()
   const say = (...parts: string[]) => {
     for (const p of parts) p === "tab" || p === "enter" ? app.press(p) : app.type(p)
@@ -171,13 +196,20 @@ test("why: on a new block, on a log, and asked for after a skip or a no", () => 
   app.press("x")
   app.press("enter")
   assert.deepEqual([row("Call home")?.skipped, row("Call home")?.why, app.find("Why was it")], [true, undefined, null])
-  // c: a no asks why, then goes on to the next question.
-  app.press("c")
-  app.press("n")
+  // Not done says so at once; w says why.
+  const select = (what: string) => {
+    for (let k = 0; k < 20; k++) app.press("up")
+    for (let k = 0; k < 20 && !app.find(what); k++) app.press("down")
+    assert.ok(app.find(what), what)
+  }
+  select("Library Job: weekly report  11:00-12:00")
+  app.press("d")
+  app.press("d")
+  app.press("w")
   assert.ok(app.find("Why didn't it happen?"))
   say("Too tired", "enter")
-  assert.ok(app.find("Last one."), "the next question")
-  app.press("y")
+  select("Usman project  12:45-13:20")
+  app.press("d")
   const rows = cli(d, ["day"]).json.rows
   assert.deepEqual(rows.filter((r: Row) => r.missed).map((r: Row) => r.why), ["Too tired"])
   // A log keeps its own reason; w changes it later.

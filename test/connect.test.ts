@@ -14,13 +14,17 @@ import { setRunner } from "../src/cli-connect.ts"
 import { checkConfig, configPath, readConfig } from "../src/config.ts"
 import { evenly, type Runner, wallToMs } from "../src/connect-common.ts"
 import { healthTime } from "../src/connect-health.ts"
-import { followPlaying, heard, nowPlaying, type Song } from "../src/connect-music.ts"
-import { addPhoto, droppedPaths, droppedPhotos, readBmp, readExif, upright, withoutPlace } from "../src/connect-photo.ts"
+import { setPrivate } from "../src/aw.ts"
+import { followPlaying, heard, nowPlaying, type Song, songOf } from "../src/connect-music.ts"
+import { addPhoto, droppedPaths, droppedPhotos, readBmp, readExif, sweepPhotos, upright, withoutPlace } from "../src/connect-photo.ts"
 import { parseTrack, shapeOf } from "../src/connect-workout.ts"
+import { by } from "../src/log.ts"
 import { makeClock } from "../src/model.ts"
 import { loadPpm } from "../src/pixels.ts"
+import { newPlan, planOf, readPlan, writePlan } from "../src/store.ts"
 import { readTraces, type Trace } from "../src/traces.ts"
 import { createUsman } from "../src/view.ts"
+import { moveBlock } from "../src/week-move.ts"
 
 const DAY = "2026-12-09"
 const KEY = "0123456789abcdef0123456789abcdef"
@@ -269,6 +273,7 @@ test("heard: polls become songs", () => {
 test("nowPlaying: only asks an app that's running", async () => {
   const calls: string[] = []
   const answer = (out: string, running: string) => (cmd: string, args: string[]): Promise<string> => {
+    if (args[1] === "JavaScript") return Promise.resolve("\n")
     calls.push(`${cmd.split("/").pop()} ${args[0] === "-x" ? args[1] : ""}`.trim())
     if (cmd.endsWith("pgrep")) return args[1] === running ? Promise.resolve("1") : Promise.reject(new Error("1"))
     assert.match(args[1], /^if application id "com\.\w+\.\w+" is running then/)
@@ -286,6 +291,23 @@ test("nowPlaying: only asks an app that's running", async () => {
   await f.poll()
   f.stop()
   assert.deepEqual(saved, ["Slow Tide"], "the song playing when the dashboard closes is kept")
+})
+
+test("nowPlaying: what the Mac says is playing in a browser", async () => {
+  const mac = (...f: string[]) => (_cmd: string, args: string[]): Promise<string> => (args[1] === "JavaScript" ? Promise.resolve(f.join("\u001f") + "\n") : Promise.reject(new Error("not asked")))
+  assert.deepEqual(await nowPlaying(mac("com.google.Chrome", "Slow Tide", "The Paper Boats", "Sessions", "214", "12.5")), { app: "com.google.Chrome", title: "Slow Tide", artist: "The Paper Boats", album: "Sessions", length: 214, position: 12.5 })
+  const on = (title: string, channel: string, length = 214): string => {
+    const s = songOf("com.google.Chrome", title, channel, "", length, 0)
+    return s ? `${s.title} / ${s.artist}` : "no"
+  }
+  assert.equal(on("The Paper Boats - Slow Tide (Official Video)", "PaperBoatsVEVO"), "Slow Tide / The Paper Boats")
+  assert.equal(on("Slow Tide", "The Paper Boats - Topic"), "Slow Tide / The Paper Boats")
+  assert.equal(on("lofi mix to study to", "Quiet Room", 7200), "lofi mix to study to / Quiet Room")
+  for (const [title, long] of [["How tides work", 600], ["Lecture 4 - Linear maps", 4800], ["", 100]] as [string, number][]) assert.equal(on(title, "Sam Explains", long), "no", title)
+  assert.equal(songOf("com.apple.podcasts", "Episode 3", "Sam", "The Show", 100, 0), null)
+  setPrivate("Private", ["Tide"])
+  assert.equal(on("The Paper Boats - Slow Tide", "x"), "no", "a private title is never saved")
+  setPrivate("Private", [])
 })
 
 // ---------- photos ----------
@@ -436,7 +458,7 @@ test("dropped files: quotes, escaped spaces and file links", () => {
 test("connect: lists every connector, turns them on and off, and config keeps the rest", () => {
   const d = fresh()
   const on = (): Record<string, boolean> => Object.fromEntries(run(d, ["connect"], { hasCommand: (c) => c === "claude" }).json.connectors.map((c: { name: string; on: boolean }) => [c.name, c.on]))
-  assert.deepEqual(on(), { calendars: false, activitywatch: false, health: false, workouts: false, lastfm: false, playing: false, photos: false, ai: true })
+  assert.deepEqual(on(), { calendars: false, activitywatch: false, garmin: false, google: false, health: false, workouts: false, lastfm: false, playing: false, photos: false, ai: true })
   assert.equal(run(d, ["connect", "ai", "off"]).code, 0)
   if (process.platform === "darwin") assert.equal(run(d, ["connect", "playing", "on"]).code, 0)
   assert.equal(on().ai, false)
@@ -467,21 +489,60 @@ function png(): Buffer {
   const rows = Buffer.from([0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 0, 255, 255, 255])
   return Buffer.concat([Buffer.from([0x89, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", size), chunk("tEXt", Buffer.from("Place\0Harbour City")), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))])
 }
-test("a photo dropped on the dashboard lands on its day, and u takes it off again", { skip: process.platform !== "darwin" }, () => {
+test("a photo goes on the selected event, whenever it was taken, stays with it, and comes off", { skip: process.platform !== "darwin" }, async () => {
   const d = fresh()
+  const row = (start: string, end: string, title: string) => ({ start, end, title, kind: "open" as const })
+  writePlan(d, planOf(newPlan(DAY), { rows: [row("09:00", "10:00", "Gym"), row("12:00", "13:00", "Lunch")] }), by("you"))
   const f = join(fresh(), "river loop.png")
   writeFileSync(f, png())
-  const at = new Date("2026-12-09T17:24:00Z")
-  utimesSync(f, at, at)
-  const usman = createUsman({ dataDir: d, clock: makeClock(`${DAY}T13:30`), config: TEST_CONFIG, ...quiet, open: async () => {} })
-  const app = createTestApp({ columns: 120, rows: 40, view: usman.view, keys: usman.keys })
-  const day = (): string => must(readdirSync(d).find((x) => x.startsWith("traces-")), "a day with the photo").slice(7, 17)
+  const old = new Date("2025-03-01T17:24:00Z")
+  utimesSync(f, old, old)
+  const picked = [f]
+  const usman = createUsman({ dataDir: d, clock: makeClock(`${DAY}T12:30`), config: TEST_CONFIG, ...quiet, open: async () => {}, pickPictures: async () => picked })
+  const app = createTestApp({ columns: 120, rows: 40, view: usman.view, keys: usman.keys, mouse: true })
+  const card = () => usman.state.spots.find((s) => s.tip.startsWith("Photo: "))
+  const show = () => {
+    app.advance(16)
+    app.advance(16)
+  }
   app.input(`\x1b[200~'${f}'\x1b[201~`)
-  assert.ok(app.find("Photo added on"), "added")
-  const t = readTraces(d, day())[0]
-  assert.equal(t.title, "river loop")
+  assert.ok(app.find("Photo added to Lunch."), "it says where")
+  const t = readTraces(d, DAY)[0]
+  assert.equal(t.block, readPlan(d, DAY)?.rows[1].id)
   assert.equal(must(loadPpm(join(d, "photos", t.photo)), "preview").w, 2)
   assert.ok(!readFileSync(join(d, "photos", t.photo.replace(".ppm", ".png")), "latin1").includes("Harbour"))
+  show()
+  assert.ok(card(), "in the tube")
+  app.press("up")
+  show()
+  assert.equal(card(), undefined, "only on its own event")
+  app.press("down")
+  // Moved in the day, then to the next one, it goes along.
+  for (let i = 0; i < 8; i++) app.press(".")
+  show()
+  assert.ok(must(card(), "still there").tip.includes("14:00"), "with the event's time")
+  const next = moveBlock(d, DAY, t.block, "2026-12-10", 600, 660, [], by("you"))
+  assert.equal(readTraces(d, DAY).length, 0)
+  assert.equal(readTraces(d, "2026-12-10")[0].block, next.id)
+  moveBlock(d, "2026-12-10", next.id ?? "", DAY, 720, 780, [], by("you"))
+  app.press("down")
+  show()
+  const s = must(card(), "back again")
+  app.input(`\x1b[<2;${s.x + 1};${s.y + 1}M`)
+  assert.ok(app.find("Remove it"))
+  app.press("R")
+  assert.equal(readTraces(d, DAY).length, 0)
   app.press("u")
-  assert.ok(!readdirSync(d).some((x) => x.startsWith("traces-") && readTraces(d, x.slice(7, 17)).length))
+  assert.equal(readTraces(d, DAY).length, 1, "u brings it back")
+  assert.ok(loadPpm(join(d, "photos", t.photo)))
+  app.press("R")
+  assert.equal(readTraces(d, DAY).length, 0)
+  sweepPhotos(d)
+  assert.ok(readdirSync(join(d, "photos")).length, "kept while it can come back")
+  for (const x of readdirSync(join(d, "photos"))) utimesSync(join(d, "photos", x), old, old)
+  sweepPhotos(d)
+  assert.equal(readdirSync(join(d, "photos")).length, 0)
+  app.press("P")
+  await new Promise((r) => setTimeout(r, 0))
+  assert.equal(readTraces(d, DAY).length, 1, "chosen in the window")
 })

@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { createTestApp } from "tui"
 import { must, quiet, TEST_CONFIG } from "./setup.ts"
-import { makeClock, rowOf } from "../src/model.ts"
+import { makeClock, type Row, rowOf } from "../src/model.ts"
 import { cameraAt, inside, type Plane, project, unproject } from "../src/stack-dots.ts"
 import { cardsOf, listened, readingOf, songsOf, type Span } from "../src/stack-cards.ts"
 import { walletPlaces } from "../src/stack.ts"
@@ -70,18 +70,18 @@ test("Tab floats the time kept, the block and its steps; nothing moves once they
   assert.equal(screen(), still)
 })
 
-test("x ticks the picked step, the arrows pick another, a click ticks that one, and u takes it back", () => {
+test("d ticks the picked step, the arrows pick another, a click ticks that one, and u takes it back", () => {
   const { d, app, rest, spot } = open("Library Job: weekly report")
   rest()
   const done = () => must(readTasks(d).tasks.find((t) => t.n === 33), "task 33").steps.map((s) => s.done)
   assert.deepEqual(done(), [true, true, false, false])
-  app.press("x")
+  app.press("d")
   rest()
   assert.deepEqual(done(), [true, true, true, false])
   assert.match(readFileSync(join(d, "log", readdirSync(join(d, "log"))[0]), "utf8").trim().split("\n").at(-1) ?? "", /"who":"you"/)
   spot("3 of 4 steps done")
   app.press("right")
-  app.press("x")
+  app.press("d")
   assert.deepEqual(done(), [true, true, true, true])
   app.press("u")
   app.press("u")
@@ -94,7 +94,7 @@ test("x ticks the picked step, the arrows pick another, a click ticks that one, 
 test("a number brings its card out over the others; the same number, Esc or another one puts it back", () => {
   const { app, rest, spot, usman, screen } = open("Lunch")
   rest()
-  for (const what of ["Music 3 songs", "Workout Lunch run", "Health Heart rate", "Photo River loop, halfway", "4 cards"]) spot(what)
+  for (const what of ["♫  Music 3 songs", "»  Workout Lunch run", "♥  Health Heart rate", "◉  Photo River", "4 cards"]) spot(what)
   const closed = screen()
   const was = spot("Workout Lunch run").y
   app.press("2")
@@ -105,7 +105,7 @@ test("a number brings its card out over the others; the same number, Esc or anot
   assert.ok(app.frame.animating && mid > spot("MEANWHILE").y + 2 && mid <= was, "it moves there, not jumps")
   rest()
   assert.equal(spot("Workout Lunch run").y, spot("MEANWHILE").y + 2)
-  for (const what of ["Distance km", "Pace /km", "start, finish", "128-171 bpm", "Elevation"]) spot(what)
+  for (const what of ["Distance km", "5:23 /km", "start, finish", "128-171 bpm", "Elevation"]) spot(what)
   assert.ok(spot("Music 3 songs").y > spot("Elevation").y, "the others tuck in below")
   app.press("1")
   rest()
@@ -114,7 +114,7 @@ test("a number brings its card out over the others; the same number, Esc or anot
   app.press("escape")
   rest()
   assert.equal(screen(), closed)
-  assert.equal(usman.state.page, "layers")
+  assert.equal(usman.state.layers, true)
   app.press("4")
   app.press("4")
   rest()
@@ -267,4 +267,77 @@ test("figures cover only the block: songs cut at its edges, heart rate from the 
   const got = must(readingOf(heart, { day: DAY, from: 11 * 60, to: 12 * 60 }), "a reading")
   assert.deepEqual([got.low, got.mean, got.high], [100, 110, 120])
   assert.equal(readingOf(heart, { day: DAY, from: 0, to: 60 }), null)
+})
+
+/** Its name with dots on both sides. */
+const ON_PLANE = /[\u2801-\u28ff] Exam prep [\u2801-\u28ff]/
+/** 14:30-15:50 Statistics with something else over it. */
+const during14 = (title: string, start: string, end: string, kind: Row["kind"]) => (d: string) => {
+  const p = must(readPlan(d, DAY), "the plan")
+  writePlan(d, planOf(p, { rows: [...p.rows, rowOf({ start, end, title, kind })] }), by("you"))
+}
+const STATS = "Statistics & Data Analysis"
+
+test("a block at the same time gets its own plane under this one, and up, down or a click brings it to the top", () => {
+  const { d, usman, app, rest, spot } = open("Exam prep", { before: during14("Exam prep", "14:30", "15:50", "lever") })
+  rest()
+  assert.equal(app.find("At the same time"), null, "it's a plane, not a line")
+  const under = spot("Statistics & Data")
+  assert.ok(under.y > app.screen().findIndex((l) => ON_PLANE.test(l)), "the opened one is above it")
+  const row = () => must(readPlan(d, DAY), "the plan").rows[usman.state.selection.mode === "pinned" ? usman.state.selection.index : -1].title
+  assert.equal(row(), "Exam prep")
+  app.click(under.x + 2, under.y)
+  assert.equal(row(), STATS)
+  app.advance(16)
+  assert.ok(app.frame.animating, "it rises")
+  rest()
+  spot("14:30-15:50   1h 20m")
+  assert.ok(spot("Exam prep  14:30").y > 0, "and the other one is named on its plane")
+  app.press("up")
+  const other = row()
+  app.press("down")
+  assert.equal(row(), STATS)
+  assert.ok(["Exam prep", "Calculus exam prep"].includes(other))
+})
+
+test("ten minutes together or less is a line, not a plane; eleven is a plane", () => {
+  const ten = open(STATS, { before: during14("Call home", "15:40", "16:30", "open") })
+  ten.rest()
+  ten.spot("At the same time")
+  const eleven = open(STATS, { before: during14("Call home", "15:39", "16:30", "open") })
+  eleven.rest()
+  assert.equal(eleven.app.find("At the same time"), null)
+  eleven.spot("Call home")
+  eleven.spot("Blocked time 14:30-16:30")
+})
+
+test("a small block hidden under a large one is still named", () => {
+  const { rest, screen } = open(STATS, { before: during14("Call home", "15:00", "15:20", "open") })
+  rest()
+  assert.match(screen(), /Call home/)
+})
+
+test("each plane has its kind's color", () => {
+  const red = (c: string) => parseInt(c.slice(1, 3), 16) - parseInt(c.slice(5, 7), 16)
+  const { app, rest } = open("Exam prep", { before: during14("Exam prep", "14:30", "15:50", "lever") })
+  rest()
+  // Its name on the plane, not the page's heading.
+  const lines = app.screen().map(String)
+  const y = lines.findIndex((l) => ON_PLANE.test(l))
+  const at = { x: lines[y].search(ON_PLANE) + 1, y }
+  const seen: number[] = []
+  for (let x = at.x + 14; x < at.x + 30; x++) {
+    const fg = app.cell(x, at.y).fg
+    if (typeof fg === "string" && fg.startsWith("#")) seen.push(red(fg))
+  }
+  assert.ok(seen.length > 5 && seen.every((v) => v > 20), `a lever is red: ${seen}`)
+})
+
+test("the planes are dots, also where the terminal shows pictures; a block with no task says nothing about it", () => {
+  const { app, rest, screen } = open("Exam prep", { graphics: true, before: during14("Exam prep", "14:30", "15:50", "lever") })
+  app.graphics()
+  rest()
+  assert.equal(app.graphics(), "")
+  assert.match(screen(), ON_PLANE)
+  assert.doesNotMatch(screen(), /Link this block/)
 })

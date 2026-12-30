@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { type AllOf, type Kind, setCalendarLookup, setCardsUrl, setTimeZone, systemTimeZone, validTimeZone } from "./model.ts"
 export { systemTimeZone, validTimeZone }
-import { DataError, KINDS, writeSecure } from "./store.ts"
+import { DataError, kindOf, KINDS, writeSecure } from "./store.ts"
 import { setPrivate } from "./aw.ts"
 import { setGameStart } from "./compound.ts"
 
@@ -119,8 +119,9 @@ const color = (v: unknown, field: string) => {
 function setup(raw: unknown, field: string): CalendarSetup {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
   const name = str(r.name, `${field}.name`, true)!
-  const kind = str(r.kind, `${field}.kind`) as Kind | undefined
-  if (kind !== undefined && !KINDS.includes(kind)) throw new ConfigError(`${field}.kind`, `must be one of ${KINDS.join(", ")}`)
+  const written = str(r.kind, `${field}.kind`)
+  const kind = written === undefined ? undefined : (kindOf(written) ?? undefined)
+  if (written !== undefined && !kind) throw new ConfigError(`${field}.kind`, `must be one of ${KINDS.join(", ")}`)
   if (r.cards !== undefined && typeof r.cards !== "boolean") throw new ConfigError(`${field}.cards`, "must be true or false")
   return { name, kind, cards: r.cards as boolean | undefined, color: color(r.color, `${field}.color`) }
 }

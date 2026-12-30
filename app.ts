@@ -3,7 +3,7 @@
 //   usman <command>  reads or changes the data (usman help lists the commands)
 // Run with `node app.ts`, or build a native binary with `npx scriptc build app.ts -o usman`.
 // NOW="2026-12-09T13:30" fakes the clock (wall time in your configured time zone).
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -12,8 +12,9 @@ import { fetchAw, fetchAwSync } from "./src/aw.ts"
 import { runCli } from "./src/cli.ts"
 import { applyConfig, type Config, defaultConfig, readConfig } from "./src/config.ts"
 import { followPlaying } from "./src/connect-music.ts"
+import { readKeys } from "./src/connect-web.ts"
 import { makeClock } from "./src/model.ts"
-import { fetchEvents, fetchEventsSync, openUrl } from "./src/sources.ts"
+import { fetchEvents, fetchEventsSync, openUrl, pickPictures } from "./src/sources.ts"
 import { findDataDir } from "./src/store.ts"
 import { createThinker } from "./src/think.ts"
 import { addTraces } from "./src/traces.ts"
@@ -78,6 +79,7 @@ const usman = createUsman({
   fetchAw,
   think: config.ai.on ? createThinker({ bin: config.ai.bin ?? "claude", model: config.ai.model }) : null,
   open: openUrl,
+  pickPictures: process.platform === "darwin" ? pickPictures : undefined,
   writeCache: true,
 })
 // The mouse with its motion: blocks are dragged, and the menu follows the pointer. Shift- or Option-drag still selects text.
@@ -100,6 +102,21 @@ if (music) void music.poll()
 const listen = setInterval(() => {
   if (music) void music.poll()
 }, 20000)
+// Garmin, Google Health and Last.fm: brought in now and every 15 minutes, by a second usman, so a slow
+// answer never holds up the screen. The day's file is read again when it changes.
+let syncing = false
+const bringIn = (): void => {
+  const keys = readKeys(dataDir)
+  if (syncing || process.env.NOW || configError || (!keys.garmin && !(keys.google && keys.google.refresh) && !config.lastfm)) return
+  syncing = true
+  const self = /\.[jt]s$/.test(process.argv[1] || "") ? [process.argv[1]] : []
+  execFile(process.execPath, self.concat(["sync-layers"]), { encoding: "utf8", timeout: 5 * 60000, maxBuffer: 1024 * 1024, env: { ...process.env, USMAN_DATA: dataDir } }, () => {
+    // What went wrong shows with usman sync-layers; the next round tries again.
+    syncing = false
+  })
+}
+bringIn()
+const bring = setInterval(bringIn, 15 * 60000)
 usman.start(
   () => app.redraw(),
   () => {
@@ -110,5 +127,6 @@ usman.start(
 await app.done()
 clearInterval(tick)
 clearInterval(listen)
+clearInterval(bring)
 if (music) music.stop()
 process.exit(0)

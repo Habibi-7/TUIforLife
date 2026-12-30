@@ -82,9 +82,9 @@ function stepOf(t: Task, s: string): number {
 const U = {
   list: "usman task [WORDS] [--column NAME] [--project NAME] [--all]",
   show: "usman task show N",
-  add: "usman task add TITLE [--column inbox|next|doing|done|later] [--project NAME] [--due DATE] [--notes TEXT] [--star] [--step TEXT]...",
+  add: "usman task add TITLE [--column not-now|maybe|today|in-progress|habits|done] [--project NAME] [--due DATE] [--notes TEXT] [--star] [--step TEXT]...",
   edit: "usman task edit N [--title TEXT] [--project NAME] [--due DATE] [--notes TEXT] [--star on|off] [--clear project|notes|due|star|steps]...",
-  move: "usman task move N inbox|next|doing|done|later",
+  move: "usman task move N not-now|maybe|today|in-progress|habits|done",
   done: "usman task done N",
   step: "usman task step N TEXT",
   check: "usman task check N STEP",
@@ -131,7 +131,7 @@ export const TASK_COMMANDS: Record<string, Command> = {
         t,
         {
           title,
-          column: column === undefined ? "inbox" : columnOf(column),
+          column: column === undefined ? "maybe" : columnOf(column),
           project: project ? projectNamed(project, projectsOf(t.tasks)) : undefined,
           notes: flag(a, "notes"),
           due: dueFlag(a, io),

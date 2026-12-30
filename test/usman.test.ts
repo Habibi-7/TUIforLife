@@ -7,9 +7,12 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { createTestApp } from "tui"
 import { compound, dayScore } from "../src/compound.ts"
-import { layDay } from "../src/lanes.ts"
+import { layDay, layHappened } from "../src/day-lay.ts"
 import { TEST_CONFIG, fetched, heyEvent, must } from "./setup.ts"
-import { eventRows, makeClock, type Row, type Streaks, sortRows } from "../src/model.ts"
+import { eventRows, makeClock, type Row, rowOf, type Streaks, sortRows } from "../src/model.ts"
+import type { Actual } from "../src/store.ts"
+import { STRIP } from "../src/strip.ts"
+import { HEAT, LAV } from "../src/theme.ts"
 import { CUR_BG, createUsman, SEL_BG, SEL_BG_DARK } from "../src/view.ts"
 
 const DATA = join(import.meta.dirname, "..", "examples", "data")
@@ -37,7 +40,7 @@ function setup(columns = 140, rows = 45, plan?: Row[]) {
     },
   })
   const app = createTestApp({ columns, rows, view: usman.view, keys: usman.keys })
-  return { app, opened }
+  return { app, opened, usman }
 }
 
 /** Where a block's first row says "HH:MM Title…". */
@@ -65,12 +68,12 @@ test("compounding: Dec 8 is p = 1.00438; a missed day is x0.99, a full day x1.01
   assert.ok(Math.abs(f[1].p - pts[0].p * 1.01) < 1e-12)
 })
 
-test("compounding panel shows p and the note; g cycles so far, year, log, month", () => {
+test("compounding panel shows p; g cycles so far, year, log, month", () => {
   const { app } = setup()
   assert.ok(app.find("COMPOUNDING  so far"))
   // Dec 8's close (67%), then today so far: two levers over and not marked done.
   assert.ok(app.find("p 0.9943  -0.57% since Dec 8"))
-  assert.ok(app.find("Down 0.6% this week."))
+  assert.ok(!app.find("this week."), "no line under it")
   app.press("g")
   assert.ok(app.find("COMPOUNDING  1 year"))
   app.press("g")
@@ -80,15 +83,12 @@ test("compounding panel shows p and the note; g cycles so far, year, log, month"
 })
 
 // ---------- layered calendar ----------
-test("lanes: Calculus in LEVERS and Biology Lecture in FIXED, each on its start time's row", () => {
+test("one column of plan: each block on its start time's row, its kind told by its colour", () => {
   const { app } = setup()
-  const levers = app.find("LEVERS")!
-  const fixed = app.find("FIXED")!
-  const habits = app.find("HABITS")!
   const cs = block(app, "13:20", "Calculus exam prep")
   const hd = block(app, "10:00", "Biology Lecture")
-  assert.ok(cs.x >= levers.x && cs.x < habits.x, "Calculus is in the LEVERS column")
-  assert.ok(hd.x >= fixed.x && hd.x < levers.x, "Biology Lecture is in the FIXED column")
+  assert.equal(cs.x, hd.x)
+  assert.notEqual(app.cell(cs.x + 6, cs.y).fg, app.cell(hd.x + 6, hd.y).fg)
   // 30 minutes a row from 08:00: 10:00 is on the 10:00 line, 13:20 in the 13:00 row.
   assert.ok(app.screen()[hd.y].startsWith(" 10:00"))
   assert.ok(app.screen()[cs.y].startsWith(" 13:00"))
@@ -119,11 +119,10 @@ test("the lanes open on 07:00-23:00; the wheel and PgUp/PgDn scroll the rest of 
 test("rows are sorted and laid out in time order", () => {
   const sorted = sortRows([...PLAN_ROWS].reverse())
   for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i].start >= sorted[i - 1].start)
-  const g = layDay(sorted, 37)
+  const g = layDay(sorted, 37, 60)
   assert.equal(g.scale, 30)
-  assert.equal(g.from, 0, "the day starts at midnight, not at the first block")
-  assert.equal(g.to, 24 * 60)
-  assert.deepEqual(g.lanes, ["FIXED", "LEVERS", "HABITS", "LIFE"])
+  assert.equal(g.height, 48, "midnight to midnight")
+  assert.equal(g.placed.length, sorted.length)
 })
 
 test("no overlap: Writing, Speak to camera and Reading all show at 30-min scale", () => {
@@ -137,23 +136,38 @@ test("no overlap: Writing, Speak to camera and Reading all show at 30-min scale"
 })
 
 test("no colored backgrounds except the current and selected rows and dither pixels", () => {
-  const { app } = setup()
+  const { app, usman } = setup()
   for (let y = 0; y < 45; y++)
     for (let x = 0; x < 140; x++) {
       const c = app.cell(x, y)
       if (c.bg === undefined || c.bg === "default") continue
       // A half block's background is its lower pixel: texture, not a fill.
       if (c.text === "▀") continue
+      // The tube beside the hours is all color.
+      const v = must(usman.state.grid, "the hours")
+      if (y >= v.y && y < v.bottom && x >= v.right - STRIP && x < v.right) continue
       assert.ok(c.bg === CUR_BG || c.bg === SEL_BG || c.bg === SEL_BG_DARK, `cell ${x},${y} "${c.text}" has bg ${c.bg}`)
     }
   const cs = block(app, "13:20", "Calculus exam prep")
   assert.equal(app.cell(cs.x, cs.y).bg, CUR_BG)
-  assert.ok(app.find("Now  Calculus exam prep  13:20-14:20  50m left"))
+  assert.ok(app.find("Now  Calculus exam prep  50m left"))
+})
+
+test("the curve takes the room left on the right, and every habit has its row", () => {
+  for (const rows of [45, 58, 70]) {
+    const { app, usman } = setup(204, rows)
+    const chart = usman.state.parts.chart
+    const heat = usman.state.heatAt
+    const reminder = must(app.find("REMINDER"), "the reminder").y
+    assert.ok(reminder - (heat.y + heat.rows) <= 2, `${rows}: no empty stretch under the squares`)
+    assert.equal(chart.y + chart.rows + 1, heat.y)
+    for (const name of STREAKS.habits) assert.ok(app.find(name.name), name.name)
+  }
 })
 
 test("now line: red, on the 13:30 row, and not over block text", () => {
   const { app } = setup()
-  const line = must(app.find("── 13:30 "), "the now line")
+  const line = must(app.find("13:30 "), "the now line")
   assert.equal(app.cell(line.x, line.y).fg, "#ff4d5e")
   assert.ok(app.screen()[line.y - 1].startsWith(" 13:00"), "13:30 is the row under the 13:00 line")
   for (const row of PLAN_ROWS) {
@@ -169,6 +183,7 @@ test("sizes: 140x45, 120x40, 100x30 render inside the screen; 70 columns asks fo
     [100, 30],
   ]) {
     const { app } = setup(c, r)
+    app.press("s")
     const screen = app.screen()
     assert.equal(screen.length, r)
     for (const l of screen) assert.ok(l.length <= c, `${c}x${r}: a line is ${l.length} wide`)
@@ -179,11 +194,22 @@ test("sizes: 140x45, 120x40, 100x30 render inside the screen; 70 columns asks fo
   assert.ok(app.find("Make the window wider (80+ columns)"))
 })
 
-test("an empty lane is hidden: no habits, no HABITS lane", () => {
-  const { app } = setup(140, 45, PLAN_ROWS.filter((r) => r.kind !== "habit"))
-  const header = app.screen().find((l) => l.includes("FIXED"))!
-  assert.ok(!header.includes("HABITS"))
-  assert.ok(header.includes("LIFE"))
+test("blocks at the same time stand side by side, each at its own time", () => {
+  const rows = sortRows([...PLAN_ROWS, rowOf(PLAN_ROWS[0], { title: "Exam review", start: "14:45", end: "15:30", kind: "open" })])
+  const { app } = setup(140, 45, rows)
+  const class_ = block(app, "14:30", "Statistics")
+  const exam = block(app, "14:45", "Exam review")
+  assert.ok(exam.x > class_.x + 10)
+  assert.equal(exam.y, class_.y)
+})
+
+test("what happened: one line for each row of hours, the longest first; the rest are counted", () => {
+  const e = (start: string, end: string) => ({ start, end, title: start, cal: undefined, block: undefined, source: undefined })
+  const all = [e("10:00", "10:25"), e("10:25", "10:35"), e("10:35", "10:59"), e("12:00", "14:00")] as unknown as Actual[]
+  const s = layHappened(all, 30)
+  assert.ok(s.every((x, i) => !i || x.y0 >= s[i - 1].y1), "none covers another")
+  assert.equal(s.reduce((n, x) => n + 1 + x.also.length, 0), all.length, "none is left out")
+  assert.deepEqual([s[s.length - 1].y0, s[s.length - 1].y1], [24, 27])
 })
 
 // ---------- kept from v1 ----------
@@ -192,18 +218,21 @@ test("calendar-only rows take their calendar and lane from the config", () => {
   const rows = eventRows([ev(1, 101, "14", "Exam (card 7)"), ev(2, 102, "15", "Study (card 8)"), ev(3, 103, "16"), ev(4, 104, "17"), ev(5, 1, "18")], "2026-12-09")
   assert.deepEqual(
     rows.map((r) => `${r.cal} ${r.kind} ${r.card ?? "-"} ${r.title}`),
-    ["School fixed - Exam (card 7)", "Self-Study lever 8 Study", "Work fixed - x", "Personal open - x", "undefined fixed - x"],
+    ["School open - Exam (card 7)", "Self-Study lever 8 Study", "Work open - x", "Personal open - x", "undefined open - x"],
   )
   assert.equal(rows[0].start, "09:00", "times stay 24-hour, zero padded")
 })
 
-test("header: mode, clock and day progress", () => {
+test("header: date, the levers done and the clock, on every day", () => {
   const { app } = setup()
-  const grind = must(app.find("GRIND"), "GRIND")
-  assert.equal(app.cell(grind.x, grind.y).fg, "#ff4d5e")
   assert.ok(app.find("13:30:00"))
-  // Midnight to midnight: 13:30 is 56% of the day, whatever is planned.
-  assert.ok(app.find(" 56%"))
+  assert.equal(app.screen()[0].trim(), "Wed Dec 9, 2026   0%   13:30:00")
+  app.press("left")
+  assert.equal(app.screen()[0].trim(), "Tue Dec 8, 2026   67%   13:30:00   no plan, no events")
+  // The board is no day's page: it says today, whatever day was open.
+  app.press("v")
+  assert.equal(app.screen()[0].trim(), "Wed Dec 9, 2026   0%   13:30:00")
+  assert.ok(!app.screen().some((l) => /press t|Past day/.test(l)))
 })
 
 test("reminder sits under the habits at the bottom right; narrow screens keep it in the footer", () => {
@@ -211,31 +240,30 @@ test("reminder sits under the habits at the bottom right; narrow screens keep it
   const rem = must(app.find("Crunches + push-ups in breaks"), "the reminder")
   const habits = must(app.find("HABITS"), "HABITS")
   assert.ok(rem.y > habits.y, "below the habit strips")
-  assert.ok(rem.x > 90, "in the right column")
+  assert.ok(rem.x > 80, "in the right column")
   assert.ok(app.find("REMINDER"))
   assert.ok(app.find("Calculus exam prep  13:20-14:20  School  Lever: Learn"))
   app.resize(100, 30)
+  assert.ok(app.screen()[29].includes("Crunches + push-ups in breaks"), "the last row, with the keys hidden")
+  app.press("s")
   const help = must(app.find("n new"), "the key help")
   const low = must(app.find("Crunches + push-ups in breaks"), "the reminder")
   assert.equal(help.y, low.y + 1, "in the footer, above the key help")
 })
 
-test("heat map shows the Dec 8 cell; habit streaks count Done, Partly breaks", () => {
-  const { app } = setup()
-  const head = must(app.find("LEVERS last 8 weeks"), "the heat map")
-  // Dec 8, 2026 is a Tuesday (row 2) in the current, last column (week 8).
-  assert.equal(app.cell(head.x + 4 + 7 * 2, head.y + 2).text, "■")
-  assert.equal(app.cell(head.x + 4 + 7 * 2, head.y + 1).text, "·", "Dec 7 has no lever day")
-  assert.equal(app.cell(head.x + 4 + 7 * 2, head.y + 3).text, "■", "today counts from the plan: Dec 9 has a cell")
-  assert.ok(app.find("Wed 12-09"), "the latest lever day is today's, from the plan")
-  const panel = app.screen().map((l) => l.slice(head.x))
-  const line = (name: string) => panel.find((l) => l.startsWith(name)) || ""
-  assert.match(line("Writing"), /Writing\s+2d \/2/)
-  assert.match(line("Reading "), /0d \/0/)
-  // Writing's strip: Dec 7 and Dec 8 Done, today (Dec 9) not logged yet.
-  const w = app.find("Writing       2d /2")!
-  const right = app.screen()[w.y].trimEnd()
-  assert.ok(right.endsWith("■ ■ ·"), right)
+test("the squares: levers by how much got done, habits by done or not, all on the same columns", () => {
+  const { app, usman } = setup()
+  const at = (ref: string) => must(usman.state.spots.find((x) => x.about?.ref === ref), ref)
+  const color = (ref: string) => app.cell(at(ref).x, at(ref).y).fg
+  assert.equal(color("2026-12-08"), HEAT[3], "67%")
+  assert.equal(color("2026-12-07"), HEAT[0], "no levers")
+  assert.equal(color("Writing on 2026-12-08"), LAV)
+  assert.equal(color("Writing on 2026-12-09"), HEAT[0], "today isn't logged yet")
+  assert.equal(at("2026-12-08").x, at("Writing on 2026-12-08").x)
+  assert.ok(app.screen().some((l) => /Writing +2d/.test(l)))
+  assert.ok(app.screen().some((l) => /Reading +0d/.test(l)))
+  assert.equal(app.find("□"), null, "the levers aren't listed")
+  assert.equal(app.cell(at("Writing on 2026-12-08").x, at("Writing on 2026-12-08").y).text, "▆")
 })
 
 test("keys: days, today, selection, o opens a card; V lists, no calendar dots", () => {
@@ -303,9 +331,9 @@ test("focus shows on dark and light terminals: lighter shade + bright bar on dar
   }
 })
 
-test("actual view: what you wrote is drawn over a guess that starts on the same screen row", () => {
+test("two short things on one row: the longer is written, the other counted beside it", () => {
   const dir = dataDir()
-  // Nothing is planned before 08:00, so both land in the last lane. At 140x60 a row is 20 minutes:
+  // At 140x60 a row is 20 minutes:
   // 06:20-06:38 and the guess from 06:38 both start on the 06:20 row.
   writeFileSync(join(dir, "actual-2026-12-09.json"), JSON.stringify({ date: "2026-12-09", entries: [
     { start: "06:20", end: "06:38", title: "Mine", source: "you" },
@@ -313,9 +341,8 @@ test("actual view: what you wrote is drawn over a guess that starts on the same 
   ] }))
   const usman = createUsman({ dataDir: dir, clock: makeClock("2026-12-09T13:30"), config: TEST_CONFIG, fetchEvents: async () => fetched(), open: async () => {} })
   const app = createTestApp({ columns: 140, rows: 60, view: usman.view, keys: usman.keys })
-  app.press("a")
   for (let i = 0; i < 10; i++) app.press("pageup")
   must(app.find("06:00"), "the 06:00 row on screen")
-  // A written entry has a solid ┃ edge, a guess a dashed ╏; the lane is narrow, so the title is cut.
-  assert.ok(app.find("┃ + M"), "your entry is hidden under the guess")
+  assert.ok(app.find("┃ + Mine"))
+  assert.ok(app.find("Guess") || app.find("+1"), "nothing is left out without a word")
 })

@@ -3,20 +3,28 @@
 // the keys and the mouse; stack-scene.ts draws the planes and stack-cards.ts the cards.
 import { createDrag, createSpring, type DragSample, type Frame, type Key, type Rect, type Spring, text, truncate, widthOf } from "tui"
 import { by } from "./log.ts"
-import type { Host, Part, Thing } from "./part.ts"
+import { hint, hintsFor } from "./keys.ts"
+import type { Host, Hours, Part, PartMenu, Thing } from "./part.ts"
 import { readTasks, type Task, taskOf, type TaskStep, writeTasks } from "./tasks.ts"
 import { LAV, NOWHERE, RED, S, within, wrap } from "./theme.ts"
 import type { Trace } from "./traces.ts"
 import { blockKey, type Row, toMin } from "./model.ts"
 import { type Card, cardsOf, cardText, createPictures, drawCard, type Span, wantRows } from "./stack-cards.ts"
 import { clamp, overlap } from "./stack-dots.ts"
-import { drawScene, planeAt, type SceneSpots, stripsFor, type StripSpec } from "./stack-scene.ts"
+import { drawScene, type LayerSpec, planeAt, type SceneSpec, type SceneSpots, stripsFor, type StripSpec } from "./stack-scene.ts"
 
+/** Another block of the day at the same time: its place among them, and what it is. */
+export interface Beside {
+  i: number
+  key: string
+  row: Row
+}
+export const besideOf = (row: Row, i: number): Beside => ({ i, key: blockKey(row), row })
 export interface StackData {
   day: string
   /** The block itself. */
   row: Row
-  /** Its place among the day's blocks, and how many there are. */
+  /** Its place among the day's blocks (-1: the night before them), and how many there are. */
   at: number
   of: number
   /** The time kept around it: the block it sits in, or buffers right before and after. Its own times when there's none. */
@@ -26,8 +34,10 @@ export interface StackData {
   blockedTitle: string
   /** Its task, when it's linked to one: the steps are what goes on top. */
   task: Task | null
-  /** Its calendar's dither ramp, dark to light; -1 is empty. */
-  ramp: number[]
+  /** A night's own hours, which began the evening before; "" for a block. */
+  night: string
+  /** What else is planned at the same time. */
+  beside: Beside[]
   /** What else was recorded while it ran, in stacking order: the wallet's cards. */
   cards: Trace[]
   /** Why its task or cards couldn't be read, or nothing. */
@@ -36,12 +46,17 @@ export interface StackData {
 export interface Stack extends Part {
   /** Shows another block, or the same one after its data changed. */
   show: (d: StackData) => void
+  /** The step d would tick, or "". */
+  picked: () => string
 }
 export interface StackHost extends Host {
   /** Shows the block before (-1) or after (1). */
   step: (by: number) => void
 }
 
+/** Sharing more minutes than this puts a block on the pile; and the most there can be under this one. */
+const ENOUGH = 10
+const MOST_UNDER = 3
 /** Two clicks this close together are one double-click. */
 const DOUBLE_MS = 400
 /** Side by side from this many columns; below it the wallet goes under the planes. */
@@ -59,6 +74,11 @@ interface Hit {
   at: Rect
   /** The card's place in the wallet. */
   i: number
+}
+/** One block of the pile, and the floor it's on or going to. */
+interface Floor {
+  key: string
+  y: Spring
 }
 interface Place {
   y: number
@@ -116,17 +136,23 @@ export function createStack(host: StackHost): Stack {
   let sized = ""
   /** A block's first frame: its cards are dealt, and the footer, drawn before this, still has the last block's hints. */
   let fresh = false
-  /** The step x ticks, by its place in the task. */
+  /** The step d ticks, by its place in the task. */
   let pick = 0
   /** What the pointer rests on: "event", "s2" (a step), "c0" (a card), "". */
   let over = ""
   let lastClick = 0
+  /** The blocks at this time, bottom first and this one last, each springing to its floor. */
+  let pile: Floor[] = []
+  /** The ones whose planes had no room for their names, as last drawn: the line above names them. */
+  let unnamed: string[] = []
+  /** Whether there's room to float the planes. */
+  let floats = false
   const pics = createPictures(host.dataDir)
 
   // The planes. Each rises on its own spring; a pointed-at one has a second, smaller one.
   const rise = createSpring(0, { stiffness: 120, damping: 14, precision: 0.002 })
   const strips: Spring[] = [0, 1, 2, 3, 4].map((i): Spring => createSpring(0, { stiffness: 150 - i * 14, damping: 14, precision: 0.002 }))
-  const hovers: Spring[] = [0, 1, 2, 3, 4, 5, 6].map((): Spring => createSpring(0, { stiffness: 260, damping: 22, precision: 0.002 }))
+  const hovers: Spring[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((): Spring => createSpring(0, { stiffness: 260, damping: 22, precision: 0.002 }))
   const slide = createSpring(0, { stiffness: 190, damping: 24, precision: 0.001 })
   const turn = createSpring(0, { stiffness: 160, damping: 18, precision: 0.001 })
   const tilt = createSpring(0, { stiffness: 160, damping: 18, precision: 0.001 })
@@ -158,30 +184,57 @@ export function createStack(host: StackHost): Stack {
     const next = cardsOf(d.cards, span)
     if (key === shown) {
       cards = next
+      stackUp(d)
       if (open && !cards.some((c) => c.id === open)) open = ""
       pick = clamp(pick, 0, Math.max(0, steps().length - 1))
       return
     }
     cards = next
     const stepped = before !== null && before.day === d.day && shown !== ""
+    // One that was right under it only rises to the top; the rest stay where they are.
+    const risen = stepped && pile.some((f) => f.key === blockKey(d.row))
+    if (!risen) pile = []
+    unnamed = []
+    stackUp(d)
     shown = key
-    open = ""
+    // A night is all about its card, so it's out from the start.
+    open = d.night && cards.length ? cards[0].id : ""
     front = ""
     scroll = 0
     over = ""
     pick = Math.max(0, steps().findIndex((s) => !s.done))
     // Coming from the block before or after, the planes only dip and slide in from that side of the day.
-    rise.set(stepped ? 0.45 : 0)
+    if (!risen) rise.set(stepped ? 0.45 : 0)
     rise.to(1)
     for (const s of strips) s.set(stepped ? 0.3 : 0)
     for (const h of hovers) h.set(0)
-    slide.set(stepped && before ? (d.at >= before.at ? 0.16 : -0.16) : 0)
+    if (!risen) slide.set(stepped && before ? (d.at >= before.at ? 0.16 : -0.16) : 0)
     slide.to(0)
     movers = []
     fresh = true
   }
 
   // ---------- the planes ----------
+  /** The other blocks that get a plane: they share more than ten minutes with this one, the longest shared first. */
+  function layers(d: StackData): Beside[] {
+    const shared = (b: Beside): number => Math.min(toMin(b.row.end), toMin(d.row.end)) - Math.max(toMin(b.row.start), toMin(d.row.start))
+    return d.beside.filter((b) => b.row.kind !== "buffer" && shared(b) > ENOUGH).sort((a, b) => shared(b) - shared(a) || a.i - b.i).slice(0, MOST_UNDER).sort((a, b) => a.i - b.i)
+  }
+  /** Puts the pile in order: this block on top, new ones at the bottom, and the rest as they were. */
+  function stackUp(d: StackData): void {
+    const own = blockKey(d.row)
+    const keys = layers(d).map((b): string => b.key)
+    const kept = pile.filter((f) => f.key !== own && keys.includes(f.key))
+    const fresh = keys.filter((k) => !kept.some((f) => f.key === k)).map((k): Floor => ({ key: k, y: createSpring(0, { stiffness: 150, damping: 17, precision: 0.002 }) }))
+    const mine = pile.find((f) => f.key === own)
+    const next = [...fresh, ...kept, mine ?? { key: own, y: createSpring(0, { stiffness: 150, damping: 17, precision: 0.002 }) }]
+    const before = pile
+    next.forEach((f, i) => {
+      if (before.includes(f)) f.y.to(i)
+      else f.y.set(i)
+    })
+    pile = next
+  }
   /** Moves the pointed-at planes' springs; the last two are the event's and the bottom plane's. */
   function lifted(i: number, id: string, frame: Frame): number {
     hovers[i].to(over === id ? 1 : 0)
@@ -193,32 +246,54 @@ export function createStack(host: StackHost): Stack {
     firstStrip = clamp(pick - Math.floor(stripCount / 2), 0, all.length - stripCount)
     const lift = rise.update(frame)
     const list: StripSpec[] = []
+    let moving = rise.moving
     for (let i = 0; i < stripCount; i++) {
       // The steps leave once the event is on its way, one after the other.
       if (lift > 0.4 + i * 0.09 || !rise.moving) strips[i].to(1)
       const s = all[firstStrip + i]
       list.push({ text: s.text, done: s.done, on: firstStrip + i === pick, lift: strips[i].update(frame) + 0.35 * lifted(i, `s${firstStrip + i}`, frame) })
+      moving = moving || strips[i].moving
     }
-    const a = toMin(d.blockedStart)
-    const all_ = Math.max(1, toMin(d.blockedEnd) - a)
+    const others = layers(d)
+    const starts = [d.blockedStart, ...others.map((b): string => b.row.start)].sort()
+    const ends = [d.blockedEnd, ...others.map((b): string => b.row.end)].sort()
+    const keptStart = starts[0]
+    const keptEnd = ends[ends.length - 1]
+    const a = toMin(keptStart)
+    const all_ = Math.max(1, toMin(keptEnd) - a)
+    const part = (m: number): number => clamp((m - a) / all_, 0, 1)
+    const floorOf = (key: string): number => pile.find((f) => f.key === key)?.y.update(frame) ?? 0
+    const under = others.map((b, i): LayerSpec => ({ id: `b${b.i}`, title: b.row.title, times: `${b.row.start}-${b.row.end}`, kind: b.row.kind, from: part(toMin(b.row.start)), to: part(toMin(b.row.end)), floor: floorOf(b.key), lift: lifted(7 + i, `b${b.i}`, frame) }))
+    const floor = floorOf(blockKey(d.row))
     const hidden = all.length - stripCount
-    spots = drawScene(frame, r, {
+    const turned = turn.update(frame)
+    const tilted = tilt.update(frame)
+    const slid = slide.update(frame)
+    moving = moving || turn.moving || tilt.moving || slide.moving || pile.some((f) => f.y.moving)
+    const spec: SceneSpec = {
       kept: d.blockedTitle && d.blockedTitle !== d.row.title ? `Blocked time, ${d.blockedTitle}` : "Blocked time",
-      keptStart: d.blockedStart,
-      keptEnd: d.blockedEnd,
+      keptStart,
+      keptEnd,
       title: d.row.title,
       times: `${d.row.start}-${d.row.end}`,
-      from: clamp((span.from - a) / all_, 0, 1),
-      to: clamp((span.to - a) / all_, 0, 1),
+      from: part(span.from),
+      to: part(span.to),
       strips: list,
+      under,
+      floor,
       more: hidden > 0 ? `+${hidden} more step${hidden === 1 ? "" : "s"}` : "",
-      ramp: d.ramp,
-      turn: turn.update(frame),
-      tilt: tilt.update(frame),
+      kind: d.night ? "habit" : d.row.kind,
+      turn: turned,
+      tilt: tilted,
       lift: lift + 0.25 * lifted(5, "event", frame),
       keptLift: lifted(6, "kept", frame),
-      slide: slide.update(frame),
-    })
+      slide: slid,
+    }
+    spots = drawScene(frame, r, spec)
+    if (!moving && spots.unnamed.join() !== unnamed.join()) {
+      unnamed = spots.unnamed
+      frame.animate()
+    }
     for (const p of spots.planes) thing(p.id, p.box, d)
   }
   /** What a plane is to someone pointing at it. */
@@ -226,7 +301,10 @@ export function createStack(host: StackHost): Stack {
     const place = { x: at.x, y: at.y, columns: at.columns, rows: at.rows }
     if (id === "event") found.push({ x: place.x, y: place.y, columns: place.columns, rows: place.rows, kind: "block", ref: blockKey(d.row), text: `${d.row.start}-${d.row.end} ${d.row.title}` })
     else if (id === "kept") found.push({ x: place.x, y: place.y, columns: place.columns, rows: place.rows, kind: "text", ref: "", text: `Blocked time ${d.blockedStart}-${d.blockedEnd} ${d.blockedTitle}`.trim() })
-    else {
+    else if (id.startsWith("b")) {
+      const b = d.beside.find((x) => `b${x.i}` === id)
+      if (b) found.push({ x: place.x, y: place.y, columns: place.columns, rows: place.rows, kind: "block", ref: b.key, text: `${b.row.start}-${b.row.end} ${b.row.title}` })
+    } else {
       const i = firstStrip + Number(id)
       const s = steps()[i]
       if (s && d.task) found.push({ x: place.x, y: place.y, columns: place.columns, rows: place.rows, kind: "task", ref: String(d.task.n), text: `Step ${i + 1} of task ${d.task.n} (${d.task.title}), ${s.done ? "done" : "open"}: ${s.text}` })
@@ -258,7 +336,7 @@ export function createStack(host: StackHost): Stack {
   }
 
   function heading(frame: Frame, r: Rect, d: StackData): void {
-    const place = `${d.at + 1} of ${d.of}`
+    const place = d.at < 0 ? "night" : `${d.at + 1} of ${d.of}`
     const right = r.x + r.columns - place.length - 4
     text(frame, r.x, r.y, truncate(d.row.title, Math.max(1, right - r.x - 2)), S.title, r)
     text(frame, right, r.y, "▴", d.at > 0 ? S.key : S.faint, r)
@@ -271,14 +349,30 @@ export function createStack(host: StackHost): Stack {
     if (r.rows < 2) return
     const all = steps()
     const done = all.filter((s) => s.done).length
-    const words = [`${d.row.start}-${d.row.end}`, spell(span.to - span.from), d.row.cal ?? "", d.task && d.task.title !== d.row.title ? d.task.title : "", all.length ? `${done} of ${all.length} steps done` : ""].filter(Boolean).join("   ")
+    const words = [d.night || `${d.row.start}-${d.row.end}`, d.night ? "" : spell(span.to - span.from), d.row.cal ?? "", d.task && d.task.title !== d.row.title ? d.task.title : "", all.length ? `${done} of ${all.length} steps done` : ""].filter(Boolean).join("   ")
     text(frame, r.x, r.y + 1, truncate(words, r.columns), S.secondary, r)
+    const rest = inLine(d)
+    if (!rest.length || r.rows < 3) return
+    // Other blocks at this time: a click looks into that one instead.
+    let x = text(frame, r.x, r.y + 2, "At the same time", { fg: LAV }, r) + 2
+    for (const b of rest) {
+      const label = truncate(`${b.row.start}-${b.row.end} ${b.row.title}`, Math.max(1, r.x + r.columns - x))
+      const end = text(frame, x, r.y + 2, label, { fg: LAV, underline: true }, r)
+      arrows.push({ at: { x, y: r.y + 2, columns: end - x, rows: 1 }, by: b.i - d.at })
+      x = end + 3
+      if (x > r.x + r.columns - 8) break
+    }
+  }
+  /** Which of them are named in a line instead: the ones with no plane of their own, all of them where there's no room for planes. */
+  function inLine(d: StackData): Beside[] {
+    if (!floats) return d.beside
+    const on = layers(d).map((b): number => b.i)
+    return d.beside.filter((b) => !on.includes(b.i) || unnamed.includes(`b${b.i}`))
   }
   /** Why there are no steps on top, or what broke. */
   function note(d: StackData): string {
     if (d.error) return d.error
-    if (!d.task) return "Link this block to a task and its steps float here."
-    return d.task.steps.length ? "" : "This task has no steps yet. Press v to add some."
+    return !d.task || d.task.steps.length ? "" : "This task has no steps yet. Press v to add some."
   }
 
   // ---------- the wallet ----------
@@ -363,14 +457,16 @@ export function createStack(host: StackHost): Stack {
     if (!d || r.rows < 1 || r.columns < 12) return
     const wide = r.columns >= WIDE
     const left: Rect = wide ? { x: r.x, y: r.y, columns: Math.floor(r.columns * 0.58) - 2, rows: r.rows } : r
+    const under = wide ? 0 : clamp(cards.length ? cards.length + 2 : 5, 3, Math.max(3, Math.floor(r.rows * 0.45)))
+    floats = left.columns >= 40 && left.rows - 3 - under - (note(d) ? 1 : 0) >= 14
     heading(frame, left, d)
     if (r.rows < 4) return
     // Under the planes, a narrow wallet takes a row a card; an open card comes out over everything.
-    const under = wide ? 0 : clamp(cards.length ? cards.length + 2 : 5, 3, Math.max(3, Math.floor(r.rows * 0.45)))
     const words = note(d)
-    const scene: Rect = { x: left.x, y: left.y + 2, columns: left.columns, rows: Math.max(0, left.rows - 2 - under - (words ? 1 : 0)) }
+    const top = d.beside.length ? 3 : 2
+    const scene: Rect = { x: left.x, y: left.y + top, columns: left.columns, rows: Math.max(0, left.rows - top - under - (words ? 1 : 0)) }
     sceneAt = scene
-    if (scene.rows >= 14 && scene.columns >= 40) planes(frame, scene, d)
+    if (floats) planes(frame, scene, d)
     else flat(frame, { x: scene.x, y: scene.y + (scene.rows > 5 ? 1 : 0), columns: scene.columns, rows: scene.rows - (scene.rows > 5 ? 1 : 0) }, d)
     if (words) text(frame, left.x, scene.y + scene.rows, truncate(words, left.columns), d.error ? { fg: RED } : S.faint, r)
 
@@ -429,7 +525,7 @@ export function createStack(host: StackHost): Stack {
     const plane = !card && spots && within(sceneAt, m.x, m.y) ? planeAt(spots, m.x, m.y) : ""
     const row = card ? undefined : rows.find((x) => within(x.at, m.x, m.y))
     if (m.action === "move" || m.action === "drag") {
-      const next = card ? `c${card.i}` : plane === "" ? "" : plane === "event" || plane === "kept" ? plane : `s${firstStrip + Number(plane)}`
+      const next = card ? `c${card.i}` : plane === "" ? "" : plane === "event" || plane === "kept" || plane.startsWith("b") ? plane : `s${firstStrip + Number(plane)}`
       if (next === over) return false
       over = next
       return true
@@ -451,6 +547,10 @@ export function createStack(host: StackHost): Stack {
       return true
     }
     if (row) return tickStep(row.step)
+    if (plane.startsWith("b") && data) {
+      host.step(Number(plane.slice(1)) - data.at)
+      return true
+    }
     if (plane !== "" && plane !== "event" && plane !== "kept") return tickStep(firstStrip + Number(plane))
     if (!spots || !within(sceneAt, m.x, m.y)) return false
     const now = Date.now()
@@ -472,18 +572,19 @@ export function createStack(host: StackHost): Stack {
       if (key.name === "mouse") return mouse(key, frame)
       const ch = key.name === "char" && !key.ctrl && !key.alt ? key.text : ""
       if (key.name === "escape") {
-        if (open) open = ""
+        if (open && !data?.night) open = ""
         else host.close()
         return true
       }
       if (/^[1-9]$/.test(ch)) return toggle(Number(ch) - 1)
-      if (key.name === "up" || key.name === "down") {
-        host.step(key.name === "up" ? -1 : 1)
+      if (key.name === "up" || key.name === "down" || ch === "k" || ch === "j") {
+        host.step(key.name === "up" || ch === "k" ? -1 : 1)
         return true
       }
-      if (key.name === "left" || ch === "k") return choose(-1)
-      if (key.name === "right" || ch === "j") return choose(1)
-      if (ch === "x" || ch === " " || key.name === "enter") return tickStep(pick)
+      if (key.name === "left") return choose(-1)
+      if (key.name === "right") return choose(1)
+      // With no steps it's the block that's done, which is the plan's to say.
+      if (ch === "d" && steps().length) return tickStep(pick)
       if (ch === "0") {
         turn.to(0)
         tilt.to(0)
@@ -493,16 +594,19 @@ export function createStack(host: StackHost): Stack {
     },
     things: (): Thing[] => found,
     hints: (): [string, string][] => {
-      const out: [string, string][] = []
-      if (open) out.push(["esc", "put it back"])
-      if (cards.length > 1) out.push([`1-${Math.min(9, cards.length)}`, open ? "another card" : "pull out a card"])
-      else if (cards.length && !open) out.push(["1", "pull out the card"])
-      if (steps().length) out.push(["x", "tick the step"], ["←→", "pick a step"])
-      out.push(["↑↓", "block"])
+      const out: [string, string][] = hintsFor("↑↓")
+      if (cards.length) out.push(hint("1-9"))
+      if (steps().length) out.push(["←→", "step"])
+      if (!data?.night) out.push(...hintsFor("d", "space", "⏎", "e", "i", "u"))
       if (spots) out.push(["drag", "turn it"])
-      if (!open) out.push(["esc", "back"])
+      out.push(...hintsFor("esc", "?"))
       return out
     },
+    hours: (): Hours[] => [],
+    // Space offers what can be done to the block, and that's the plan's menu.
+    menu: (): PartMenu | null => null,
+    picked: (): string => steps()[pick]?.text ?? "",
     typing: (): boolean => false,
+    busy: (): boolean => false,
   }
 }

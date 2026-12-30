@@ -387,6 +387,8 @@ export function droppedPhotos(text: string): string[] {
 export interface PhotoOptions {
   /** "YYYY-MM-DD HH:MM" in the app's time zone, over whatever the photo says. */
   at?: string
+  /** The block it belongs to, by its blockKey: it stays with it, and `at` is only where it starts. */
+  block?: string
   title?: string
   run?: Runner
   /** Whether macOS's own tools are there. */
@@ -477,7 +479,7 @@ export function addPhoto(dataDir: string, path: string, opts: PhotoOptions = {})
   // IMG_1234 says nothing: only a name someone chose is a title.
   const chosen = /^(img|dsc|dscn|pxl|image|photo|screenshot|screen shot|[\d\s._-]+$)/i.test(file) || !file ? "Photo" : file.replace(/[_-]+/g, " ")
   const iso = isoOf(when)
-  const trace = traceOf({ id: `photo:${hash}`, layer: "photo", start: iso, end: iso, title: line(opts.title ?? chosen, 80) || "Photo", photo: `${name}.ppm` })
+  const trace = traceOf({ id: `photo:${hash}`, layer: "photo", start: iso, end: iso, title: line(opts.title ?? chosen, 80) || "Photo", photo: `${name}.ppm`, block: opts.block })
   // The same photo added again, perhaps at another time, moves instead of being there twice.
   const before = findPhotos(dataDir, trace.id)
   addTraces(dataDir, [trace])
@@ -501,6 +503,19 @@ export function findPhotos(dataDir: string, key = ""): { day: string; trace: Tra
     }
   }
   return out
+}
+/**
+ * Deletes usman's copies that no day shows any more: photos taken off on the dashboard, where u can
+ * still bring them back until the next day. A day that can't be read stops it, so nothing is lost.
+ */
+export function sweepPhotos(dataDir: string): void {
+  const dir = photosDir(dataDir)
+  if (!existsSync(dir)) return
+  const used = new Set(findPhotos(dataDir).map((p) => p.trace.photo.replace(/\.ppm$/, "")))
+  for (const f of readdirSync(dir)) {
+    const m = /^(\d{4}-\d{2}-\d{2}-\d{4}-[a-z0-9]+)\.[a-z]+$/.exec(f)
+    if (m && !used.has(m[1]) && Date.now() - statSync(join(dir, f)).mtimeMs > 24 * 3600000) rmSync(join(dir, f), { force: true })
+  }
 }
 /** Takes a photo off its day and deletes usman's copy. The person's own file isn't touched. */
 export function removePhoto(dataDir: string, day: string, t: Trace): void {

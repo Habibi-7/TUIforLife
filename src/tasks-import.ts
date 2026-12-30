@@ -61,13 +61,14 @@ function read(bin: string, args: string[]): Json[] {
 /** The column a card goes to, from its own column's name. */
 export function columnFor(card: Json): Column {
   if (card.closed === true) return "done"
-  if (card.postponed === true) return "later"
+  if (card.postponed === true) return "not-now"
   const name = (str(card.column) || str(obj(card.column).name)).toLowerCase().replace(/[^a-z]+/g, " ").trim()
   if (/^(done|closed|finished|complete|completed)$/.test(name)) return "done"
-  if (/^(in progress|doing|now|working on|working on it|active|started)$/.test(name)) return "doing"
-  if (/^(today|next|next up|up next|to do|todo|ready|this week|tomorrow)$/.test(name)) return "next"
-  if (/^(later|not now|someday|backlog|on hold|waiting)$/.test(name)) return "later"
-  return "inbox"
+  if (/^(in progress|doing|now|working on|working on it|active|started)$/.test(name)) return "in-progress"
+  if (/^(today|next|next up|up next|to do|todo|ready|this week|tomorrow)$/.test(name)) return "today"
+  if (/^(habit|habits|routine|routines|daily)$/.test(name)) return "habits"
+  if (/^(later|not now|someday|backlog|on hold|waiting)$/.test(name)) return "not-now"
+  return "maybe"
 }
 
 function stepsFrom(list: Json[]): TaskStep[] {

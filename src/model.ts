@@ -27,7 +27,7 @@ export function setCalendarLookup(f: (calendarId: string) => CalendarRule | unde
   calendarOf = f
 }
 
-export type Kind = "fixed" | "lever" | "habit" | "open" | "buffer"
+export type Kind = "lever" | "habit" | "open" | "buffer"
 export interface Row {
   start: string
   end: string
@@ -84,7 +84,6 @@ export function rowOf<T extends Row>(r: T, p: Partial<Row> = {}): Row {
 
 export interface Plan {
   date: string
-  mode?: string
   /** A footer line from the plan file. */
   reminder?: string
   /** Today's limiting factor, and the one next action that removes it (from the plan file). */
@@ -262,7 +261,7 @@ const CARD_IN_TITLE = /\s*\((?:fizzy\s+)?card\s+#?(\d+)\)/i
 /**
  * Calendar events that start on a given day, as timeline rows. Each calendar's setup in the
  * config gives the block's calendar name and lane; a "(card N)" in a title links card N and makes
- * the block a lever, unless that calendar turns cards off. An unknown calendar's events are fixed.
+ * the block a lever, unless that calendar turns cards off. An unknown calendar's events are life ("open").
  */
 export function eventRows(events: CalEvent[], ymd: string): Row[] {
   const rows: Row[] = []
@@ -274,7 +273,7 @@ export function eventRows(events: CalEvent[], ymd: string): Row[] {
     const rule = calendarOf(e.calendar.id)
     const cm = rule?.cards === false ? null : CARD_IN_TITLE.exec(e.title)
     const title = (cm ? e.title.replace(CARD_IN_TITLE, "").trim() : "") || e.title.trim()
-    const kind: Kind = cm ? "lever" : (rule?.kind ?? "fixed")
+    const kind: Kind = cm ? "lever" : (rule?.kind ?? "open")
     const row: AllOf<Row> = {
       start: hm(s.min),
       end: hm(Math.max(endMin, s.min)),

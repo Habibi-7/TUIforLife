@@ -8,8 +8,9 @@ import { test } from "node:test"
 import { createTestApp } from "tui"
 import { must, quiet, TEST_CONFIG } from "./setup.ts"
 import { by } from "../src/log.ts"
-import { makeClock } from "../src/model.ts"
-import { readPlan } from "../src/store.ts"
+import { around, freeSlot, nextSlot, slotOn } from "../src/board-plan.ts"
+import { makeClock, type Row, toMin, type Wall } from "../src/model.ts"
+import { checkRow, readPlan } from "../src/store.ts"
 import { type Column, readTasks, type Task, taskOf, writeTasks } from "../src/tasks.ts"
 import { addTask, inColumn } from "../src/tasks-edit.ts"
 import { createUsman } from "../src/view.ts"
@@ -36,15 +37,19 @@ function setup(columns = 140, rows = 45, prepare: (d: string) => void = () => {}
 const SHIFT = { left: "\x1b[1;2D", right: "\x1b[1;2C", up: "\x1b[1;2A", down: "\x1b[1;2B" }
 
 test("the board shows its columns, what's planned, and only the last two weeks of done", () => {
-  const { app, at } = setup(140, 45, (d) => {
+  const { app, at, press } = setup(140, 45, (d) => {
     const t = readTasks(d)
     writeTasks(d, { next: t.next, tasks: t.tasks.map((x) => (x.n === 32 ? taskOf(x, { finished: "2026-11-01T12:00:00Z" }) : x)) }, by("you"))
   })
-  for (const s of ["INBOX  3", "NEXT  4", "DOING  4", "DONE  1", "due today", "due Mon", "due Dec 20", "2/4", "“ 2", "1 older"]) at(s)
-  assert.equal(app.find("Book the dentist"), null)
+  for (const s of ["TODAY  4", "IN PROGRESS  2", "due today", "due Mon", "due Dec 20", "2/4", "“ 2"]) at(s)
   // The next block of #13 is today at 12:45.
   at("▸ today 12:45")
   assert.ok(at("★ Calculus exam prep").y < at("Math problem set 9").y)
+  // Done is folded; opening it folds the one used longest ago.
+  press("right", "right")
+  for (const s of ["DONE  1", "1 older", "HABITS  2"]) at(s)
+  assert.equal(app.find("Book the dentist"), null)
+  assert.equal(app.find("TODAY  4"), null)
 })
 
 test("arrows and letters move the pick; shift moves the card, u puts it back", () => {
@@ -52,49 +57,54 @@ test("arrows and letters move the pick; shift moves the card, u puts it back", (
   const before = file()
   press("left", "down")
   app.input(SHIFT.right)
-  assert.deepEqual(column("doing"), [33, 51, 13, 50, 49])
+  assert.deepEqual(column("in-progress"), [33, 51, 13])
   press("u")
   assert.equal(file(), before)
   press("K", "J")
-  assert.deepEqual(column("next"), [55, 37, 51, 56])
+  assert.deepEqual(column("today"), [55, 37, 51, 56])
   press("J", "J")
-  assert.deepEqual(column("next"), [55, 37, 56, 51], "the end is the end")
+  assert.deepEqual(column("today"), [55, 37, 56, 51], "the end is the end")
   press("K", "K", "K")
-  assert.deepEqual(column("next"), [55, 51, 37, 56], "a starred card stays on top")
+  assert.deepEqual(column("today"), [55, 51, 37, 56], "a starred card stays on top")
 })
 
-test("space finishes and picks the next one; * stars; D deletes and u brings it back", () => {
+test("d finishes and picks the next one; * stars; D deletes and u brings it back", () => {
   const { app, press, task, column, at } = setup()
-  press("down", "space", "space")
-  assert.deepEqual(column("doing"), [33, 49])
-  assert.deepEqual(column("done").slice(0, 2).sort(), [13, 50])
+  press("down", "d")
+  assert.deepEqual(column("in-progress"), [33])
+  assert.equal(column("done")[0], 13)
   assert.equal(must(task(13).finished, "a finish time").slice(0, 10), DAY)
   press("*")
-  assert.equal(task(49).star, true)
+  assert.equal(task(33).star, undefined)
   press("*", "D")
-  assert.deepEqual(column("doing"), [33])
+  assert.deepEqual(column("in-progress"), [])
   at("u brings it back")
   press("u")
-  assert.deepEqual(column("doing"), [33, 49])
-  press("right", "d")
-  assert.equal(app.find("Back in Next") !== null, true)
+  assert.deepEqual(column("in-progress"), [33])
+  press("right", "right", "d")
+  assert.ok(app.find("Back in Today"))
 })
 
 test("n adds cards in a row, understanding project, star and due, and keeps an unfinished line", () => {
   const { app, press, task, column, at, usman } = setup()
   press("left", "left", "n")
   app.type("Quit vim? #sch")
-  at("tab School")
+  at("tab finish #School")
   press("tab")
+  assert.ok(app.find("#School"))
+  // Without a name begun, Tab goes through the projects one by one, then none.
+  press("tab")
+  at("#Usman")
+  press("shift+tab")
   app.type("! fri")
   at("★  School  due Fri")
   press("enter")
-  assert.deepEqual([task(61).title, task(61).project, task(61).due, task(61).star, task(61).column], ["Quit vim?", "School", "2026-12-11", true, "inbox"])
+  assert.deepEqual([task(61).title, task(61).project, task(61).due, task(61).star, task(61).column], ["Quit vim?", "School", "2026-12-11", true, "maybe"])
   app.type("Second")
   press("enter")
   app.type("Half a th")
   press("escape")
-  assert.deepEqual(column("inbox"), [61, 62, 57, 58, 59])
+  assert.deepEqual(column("maybe"), [61, 62, 57, 58, 59])
   assert.equal(usman.state.page, "tasks")
   press("n")
   at("Half a th")
@@ -139,14 +149,14 @@ test("dragging a card to another column drops it where the gap opened; Esc leave
   mouse(0, from.x + 2, from.y)
   mouse(32, to.x + 6, to.y)
   mouse(0, to.x + 6, to.y, true)
-  assert.deepEqual(column("next"), [55, 51, 13, 37, 56])
+  assert.deepEqual(column("today"), [55, 51, 13, 37, 56])
   assert.equal(app.find("╭╌"), null)
   press("u")
   assert.equal(file(), before)
 })
 
-test("dragging within a column reorders it, never above a starred card, and over Later puts it off", () => {
-  const { mouse, at, column } = setup()
+test("dragging within a column reorders it, never above a starred card; over a folded column it goes there and opens it", () => {
+  const { mouse, at, column, press } = setup()
   const drag = (what: string, dx: number, dy: number) => {
     const p = at(what)
     mouse(0, p.x + 2, p.y)
@@ -154,17 +164,18 @@ test("dragging within a column reorders it, never above a starred card, and over
     mouse(0, p.x + 2 + dx, p.y + dy, true)
   }
   drag("Statistics project", 0, 8 - at("Statistics project").y)
-  assert.deepEqual(column("next"), [55, 56, 51, 37])
+  assert.deepEqual(column("today"), [55, 56, 51, 37])
   drag("Statistics project", 0, 20)
-  assert.deepEqual(column("next"), [55, 51, 37, 56])
+  assert.deepEqual(column("today"), [55, 51, 37, 56])
+  press("left")
   const p = at("New running shoes")
-  drag("New running shoes", 136 - p.x - 2, 1)
-  assert.deepEqual(column("later"), [58, 52, 54, 48])
-  at("LATER  4")
+  drag("New running shoes", 4 - p.x - 2, 1)
+  assert.deepEqual(column("not-now"), [58, 52, 54, 48])
+  at("NOT NOW  4")
 })
 
 test("a click picks, a second opens; + adds there; the wheel scrolls one column", () => {
-  const { app, at, task } = setup(140, 24)
+  const { app, at, task } = setup(140, 23)
   const p = at("Math problem set 9")
   app.click(p.x, p.y)
   assert.equal(app.find("Write a comment"), null)
@@ -176,11 +187,11 @@ test("a click picks, a second opens; + adds there; the wheel scrolls one column"
   app.wheel(p.x, p.y, "down")
   assert.equal(app.find("★ Calculus exam prep"), null)
   at("Library Job")
-  const next = at("NEXT  4")
-  app.click(next.x + 25, next.y)
+  const next = at("TODAY  4")
+  app.click(at("+").x, next.y)
   app.type("Here")
   app.press("enter")
-  assert.equal(task(61).column, "next")
+  assert.equal(task(61).column, "today")
 })
 
 test("the open card: a comment posts with Enter, Alt+Enter is a new line, and a draft waits", () => {
@@ -196,7 +207,7 @@ test("the open card: a comment posts with Enter, Alt+Enter is a new line, and a 
   at("just now")
   app.type("not yet")
   press("escape")
-  assert.equal(app.find("Library Job: weekly report"), null)
+  assert.equal(app.find("not yet"), null)
   press("enter")
   at("not yet")
 })
@@ -231,7 +242,7 @@ test("steps: check, add, edit, reorder and remove", () => {
   const { app, press, task, paste, at, usman } = setup()
   const steps = () => task(33).steps.map((s) => `${s.done ? "x" : "-"} ${s.text}`)
   press("enter", "tab", "tab", "tab")
-  press("space")
+  press("d")
   assert.equal(steps()[2], "x Chart returns by week")
   app.input(SHIFT.down)
   assert.equal(steps()[3], "x Chart returns by week")
@@ -242,7 +253,7 @@ test("steps: check, add, edit, reorder and remove", () => {
   press("D")
   assert.equal(steps().length, 3)
   assert.equal(usman.state.page, "tasks")
-  press("a")
+  press("n")
   app.type("One more")
   press("enter")
   paste("- [ ] Two\n- [ ] Three")
@@ -255,8 +266,8 @@ test("steps: check, add, edit, reorder and remove", () => {
 test("a click moves an open card to another column and stars it; its plan is a click away", () => {
   const { app, press, task, at, usman, d } = setup()
   press("enter")
-  app.click(at("Column").x + 18, at("Column").y)
-  assert.equal(task(33).column, "next")
+  app.click(at("Today  In progress").x, at("Column").y)
+  assert.equal(task(33).column, "today")
   app.click(at("★ starred").x, at("★ starred").y)
   assert.equal(task(33).star, undefined)
   app.click(at("Planned").x + 12, at("Planned").y)
@@ -265,14 +276,110 @@ test("a click moves an open card to another column and stars it; its plan is a c
   assert.equal(row.card, 33)
 })
 
-test("p plans a card: the form is filled in and the block is linked", () => {
-  const { app, press, d, usman } = setup()
+test("p plans a card without leaving the board, as one step u takes back", () => {
+  const { press, d, usman, at, app } = setup()
+  const plan = () => readFileSync(join(d, `plan-${DAY}.json`), "utf8")
+  const before = plan()
   press("left", "down", "down", "p")
-  assert.equal(usman.state.page, "plan")
-  assert.ok(app.find("Renew passport"))
+  // Its last block was 20 minutes; the first gap from 13:30 on is after Statistics.
+  for (const s of ["Plan Renew passport", "Already planned: today 18:40-19:00", "today, Wed Dec 9", "14:30-15:50  Statistics", "▸ 16:00-16:20  20 min", "17:20-17:50  Dinner"]) at(s)
+  at("shorter, longer")
   press("enter")
+  assert.equal(usman.state.page, "tasks")
+  at("Planned: Renew passport, today 16:00-16:20. u takes it back.")
+  at("▸ today 16:00")
+  assert.equal(app.find("Already planned"), null)
   const mine = must(readPlan(d, DAY), "the plan").rows.filter((r) => r.card === 37)
-  assert.equal(mine.length, 2)
+  assert.deepEqual(mine.map((r) => [r.start, r.end, r.title, r.kind]), [["16:00", "16:20", "Renew passport", "open"], ["18:40", "19:00", "Passport", "open"]])
+  press("u")
+  assert.equal(plan(), before)
+  at("▸ today 18:40")
+})
+
+test("the picker's keys change the day, the time and the length, and say what it would be over", () => {
+  const { press, d, at, app } = setup()
+  press("left", "down", "down", "p", "left")
+  at("today, Wed Dec 9")
+  press("down", "down", "down", "down", "=")
+  at("▸ 17:00-17:35  35 min  over Dinner")
+  // Dinner is what it's over, so Piano comes next.
+  at("18:00-18:30  Piano")
+  press("up", "-", "-")
+  at("▸ 16:45-17:00  15 min")
+  press("right")
+  at("tomorrow, Thu Dec 10")
+  press("right")
+  at("Fri Dec 11")
+  // None of these leave the picker or change anything.
+  press("u", "s", "v", "q", "space", "tab")
+  at("Fri Dec 11")
+  press("escape")
+  assert.equal(app.find("Plan Renew passport"), null)
+  assert.equal(must(readPlan(d, DAY), "the plan").rows.filter((r) => r.card === 37).length, 1)
+})
+
+test("an open card is planned with p too, and stays open; a click outside closes the picker", () => {
+  const { press, d, at, app, usman } = setup()
+  press("enter", "tab", "down", "p")
+  at("Plan Library Job: weekly report")
+  at("Already planned: today 21:10-21:50")
+  app.click(1, 40)
+  assert.equal(app.find("Plan Library Job"), null)
+  at("Write a comment")
+  press("p", "enter")
+  assert.equal(usman.state.page, "tasks")
+  at("Write a comment")
+  at("today 16:00-16:40")
+  const row = must(must(readPlan(d, DAY), "the plan").rows.find((r) => r.start === "16:00"), "the new block")
+  assert.deepEqual([row.card, row.kind], [33, "lever"])
+})
+
+test("a task never planned gets half an hour, on another day when one is chosen", () => {
+  const { press, d, at, app, usman } = setup()
+  press("left", "down", "down", "down", "p")
+  at("Not planned yet")
+  at("▸ 16:00-16:30  30 min")
+  press("right", "enter")
+  const row = must(must(readPlan(d, "2026-12-10"), "tomorrow's plan").rows.find((r) => r.card === 56), "the block")
+  assert.equal(toMin(row.end) - toMin(row.start), 30)
+  // Its planned line on the card goes to the block.
+  press("enter")
+  app.click(at("Planned").x + 12, at("Planned").y)
+  assert.equal(usman.state.page, "plan")
+  at("Statistics project outline")
+})
+
+const block = (start: string, end: string, skipped = false): Row => checkRow({ start, end, title: `Block ${start}`, kind: "open", ...(skipped ? { skipped: true } : {}) })
+const NOW: Wall = { ymd: DAY, min: 13 * 60 + 31, sec: 0 }
+
+test("the next free slot starts on a quarter hour, long enough, over nothing planned", () => {
+  const rows = [block("08:00", "09:00"), block("14:00", "15:05"), block("15:30", "17:00")]
+  assert.equal(freeSlot(rows, 13 * 60 + 31, 15, 1320), 13 * 60 + 45, "from now, rounded up")
+  assert.equal(freeSlot(rows, 13 * 60 + 31, 30, 1320), 17 * 60, "too long for either gap")
+  assert.equal(freeSlot(rows, 14 * 60, 15, 1320), 15 * 60 + 15, "after a block that ends between quarters")
+  assert.equal(freeSlot([block("13:00", "18:00", true)], 14 * 60, 60, 1320), 14 * 60, "a skipped block isn't in the way")
+  assert.equal(freeSlot([block("09:00", "18:00"), block("10:00", "11:00")], 540, 30, 1320), 18 * 60, "a block inside another")
+  assert.equal(freeSlot([], 0, 90, 1320), 0)
+})
+
+test("a day with no room before 22:00 gives the next one with room, from 09:00", () => {
+  const full = [block("00:00", "21:45")]
+  const on = (days: Record<string, Row[]>) => (ymd: string): Row[] => days[ymd] ?? []
+  assert.deepEqual(nextSlot(on({}), NOW, 30), { day: DAY, start: 825 })
+  assert.deepEqual(nextSlot(on({ [DAY]: full }), NOW, 30), { day: "2026-12-10", start: 540 })
+  assert.deepEqual(nextSlot(on({ [DAY]: full }), NOW, 15), { day: DAY, start: 1305 }, "a short one still fits")
+  assert.deepEqual(nextSlot(on({ [DAY]: full, "2026-12-10": full, "2026-12-11": [block("08:30", "09:20")] }), NOW, 45), { day: "2026-12-11", start: 570 })
+  assert.deepEqual(nextSlot(on({}), { ymd: DAY, min: 21 * 60 + 40, sec: 0 }, 30), { day: "2026-12-10", start: 540 }, "late in the evening")
+  assert.deepEqual(nextSlot(on({}), NOW, 9 * 60), { day: "2026-12-10", start: 540 }, "a long one needs a whole day")
+})
+
+test("a day chosen by hand always gives a time that ends within it", () => {
+  assert.equal(slotOn([], DAY, { ymd: DAY, min: 22 * 60 + 5, sec: 0 }, 30), 22 * 60 + 15)
+  assert.equal(slotOn([], DAY, { ymd: DAY, min: 23 * 60 + 50, sec: 0 }, 30), 23 * 60 + 15)
+  assert.equal(slotOn([block("00:00", "23:59")], "2026-12-10", NOW, 60), 540, "a full day: over what's there")
+  const rows = [block("09:00", "10:00"), block("10:30", "11:00"), block("12:00", "13:00")]
+  const near = around(rows, 615, 645)
+  assert.deepEqual([near.before?.start, near.over.map((r) => r.start), near.after?.start], ["09:00", ["10:30"], "12:00"])
 })
 
 test("it fits every size, empty, broken, and with long words", () => {
@@ -280,7 +387,7 @@ test("it fits every size, empty, broken, and with long words", () => {
     for (const keys of [[], ["enter"], ["n"], ["right", "right"], ["enter", "tab", "tab"]]) {
       const { app, press } = setup(w, h, (d) => {
         const t = readTasks(d)
-        writeTasks(d, addTask(t, { title: "Donaudampfschifffahrtsgesellschaft".repeat(4), column: "doing", project: "A project with a very long name indeed", notes: "日本語のメモ".repeat(30), due: DAY, star: true, steps: ["x".repeat(300)] }, "2026-12-09T12:00:00Z"), by("you"))
+        writeTasks(d, addTask(t, { title: "Donaudampfschifffahrtsgesellschaft".repeat(4), column: "in-progress", project: "A project with a very long name indeed", notes: "日本語のメモ".repeat(30), due: DAY, star: true, steps: ["x".repeat(300)] }, "2026-12-09T12:00:00Z"), by("you"))
       })
       press(...keys)
       for (const l of app.screen()) assert.ok([...l].length <= w)
@@ -313,9 +420,9 @@ test("a card changed or removed by an agent while it's open is redrawn, and typi
   press("j", "enter")
 })
 
-test("the side panel lists Doing and Next, and what's on the board can be pointed at", () => {
+test("the side panel lists what's in progress and for today, and what's on the board can be pointed at", () => {
   const { app, press, at, usman } = setup()
-  press("v", "f")
+  press("v", "T")
   at("TASKS")
   at("33 ★ Library Job")
   press("v", "i")
@@ -337,10 +444,11 @@ test("a picked card can be dragged: only letting go without moving opens it", ()
   app.click(from.x, from.y)
   mouse(0, from.x, from.y)
   assert.equal(app.find("Write a comment"), null)
-  mouse(32, at("INBOX").x, 20)
-  mouse(0, at("INBOX").x, 20, true)
+  // Maybe is folded, the second strip from the left.
+  mouse(32, 11, 20)
+  mouse(0, 11, 20, true)
   assert.equal(app.find("Write a comment"), null)
-  assert.ok(column("inbox").includes(13))
+  assert.ok(column("maybe").includes(13))
 })
 
 test("steps are dragged into another order", () => {
@@ -352,4 +460,29 @@ test("steps are dragged into another order", () => {
   assert.equal(at("Send it to Dana").y, from.y - 3)
   mouse(0, from.x, from.y - 3, true)
   assert.equal(task(33).steps[0].text, "Send it to Dana")
+})
+
+test("two columns are open at a time, wherever you go; a click opens a folded one", () => {
+  const { app, press, usman } = setup()
+  const names = ["NOT NOW  ", "MAYBE  ", "TODAY  ", "IN PROGRESS  ", "HABITS  ", "DONE  "]
+  const open = () => names.filter((n) => app.find(n)).map((n) => n.trim())
+  assert.deepEqual(open(), ["TODAY", "IN PROGRESS"])
+  for (let i = 0; i < 12; i++) {
+    press(i < 6 ? "left" : "right")
+    assert.equal(open().length, 2, `after ${i + 1}`)
+  }
+  assert.deepEqual(open(), ["HABITS", "DONE"])
+  app.click(3, 12)
+  assert.deepEqual(open(), ["NOT NOW", "DONE"])
+  assert.equal(usman.state.page, "tasks")
+})
+
+test("Space opens the picked card's menu, and never changes anything by itself", () => {
+  const { app, press, at, file, column } = setup()
+  const before = file()
+  press("space")
+  at("╭─ Library Job")
+  assert.equal(file(), before)
+  press("d")
+  assert.equal(column("done")[0], 33)
 })

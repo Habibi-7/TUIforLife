@@ -11,7 +11,7 @@ import { runCli } from "../src/cli.ts"
 import { configOf } from "../src/config.ts"
 import { readLog } from "../src/log.ts"
 import { makeClock } from "../src/model.ts"
-import { readTasks, type Task } from "../src/tasks.ts"
+import { checkTasks, readTasks, type Task } from "../src/tasks.ts"
 import { dueOf, dueWord, friendly, inColumn, instantOf, moveTask, quick, stepLines } from "../src/tasks-edit.ts"
 import { columnFor } from "../src/tasks-import.ts"
 
@@ -51,10 +51,10 @@ test("moving puts a task where it's asked, and only done has a finish time", () 
   const t = readTasks(dir())
   const done = moveTask(t, 51, "done", 0, "2026-12-09T18:30:00Z")
   assert.equal(inColumn(done.tasks, "done")[0].finished, "2026-12-09T18:30:00Z")
-  const back = moveTask(done, 51, "next", 56, "2026-12-09T18:31:00Z")
-  assert.deepEqual(inColumn(back.tasks, "next").map((x) => x.n), [55, 37, 51, 56])
+  const back = moveTask(done, 51, "today", 56, "2026-12-09T18:31:00Z")
+  assert.deepEqual(inColumn(back.tasks, "today").map((x) => x.n), [55, 37, 51, 56])
   assert.equal(must(back.tasks.find((x) => x.n === 51), "#51").finished, undefined)
-  assert.deepEqual(inColumn(moveTask(t, 51, "next", -1, "").tasks, "next").map((x) => x.n), [55, 37, 56, 51])
+  assert.deepEqual(inColumn(moveTask(t, 51, "today", -1, "").tasks, "today").map((x) => x.n), [55, 37, 56, 51])
 })
 
 test("the commands add, change, check, comment, finish and remove, and each is logged", () => {
@@ -63,7 +63,7 @@ test("the commands add, change, check, comment, finish and remove, and each is l
   assert.equal(add.code, 0)
   const n = add.json.task.n
   assert.equal(n, 61)
-  assert.deepEqual([add.json.task.project, add.json.task.due, add.json.task.star, add.json.task.column, add.json.task.steps.length], ["Life", "2026-12-11", true, "inbox", 2])
+  assert.deepEqual([add.json.task.project, add.json.task.due, add.json.task.star, add.json.task.column, add.json.task.steps.length], ["Life", "2026-12-11", true, "maybe", 2])
   cli(d, ["task", "edit", "61", "--star", "off", "--title", "Call the other bank", "--clear", "due"])
   assert.deepEqual([get(d, n).star, get(d, n).title, get(d, n).due], [undefined, "Call the other bank", undefined])
   cli(d, ["task", "check", "61", "find"])
@@ -88,7 +88,7 @@ test("the list takes words, a column and a project; wrong input says what's wron
   const d = dir()
   const before = JSON.stringify(readTasks(d))
   const ns = (line: string[]) => cli(d, line).json.tasks.map((t: Task) => t.n)
-  assert.deepEqual(ns(["task", "--column", "next", "--project", "school"]), [55, 51, 56])
+  assert.deepEqual(ns(["task", "--column", "today", "--project", "school"]), [55, 51, 56])
   assert.deepEqual(ns(["task", "dana"]), [33])
   assert.equal(cli(d, ["task", "33"]).json.task.n, 33)
   for (const [line, code] of [
@@ -128,7 +128,7 @@ test("cards from a file keep their number, column, star, steps and comments; a s
   writeFileSync(file, JSON.stringify({ data: CARDS }))
   const run = () => cli(d, ["task", "import", "fizzy", "--file", file]).json
   assert.deepEqual(run().added, [7, 9, 12, 14])
-  assert.deepEqual([7, 9, 12, 14].map((n) => get(d, n).column), ["doing", "next", "done", "inbox"])
+  assert.deepEqual([7, 9, 12, 14].map((n) => get(d, n).column), ["in-progress", "today", "done", "maybe"])
   const trip = get(d, 7)
   assert.deepEqual([trip.star, trip.project, trip.notes, trip.steps.map((s) => s.done)], [true, "Life", "Two days, by train.", [true, false]])
   assert.deepEqual(trip.comments.map((c) => c.text), ["Alex is in", "Alex: I can drive"])
@@ -177,7 +177,7 @@ console.log(JSON.stringify(out))
   const config = configOf(TEST_CONFIG, { fizzy: { bin, board: "b1", columns: [] } })
   const r = cli(d, ["task", "import", "fizzy"], config)
   assert.deepEqual(r.json.added, [5, 4, 3])
-  assert.deepEqual([5, 4, 3].map((n) => get(d, n).column), ["doing", "later", "done"])
+  assert.deepEqual([5, 4, 3].map((n) => get(d, n).column), ["in-progress", "not-now", "done"])
   assert.deepEqual([get(d, 5).steps[0].text, get(d, 5).comments[0].text], ["First", "Hi"])
   cli(d, ["task", "import", "fizzy"], config)
   const asked = readFileSync(calls, "utf8").trim().split("\n")
@@ -186,8 +186,9 @@ console.log(JSON.stringify(out))
   assert.equal(cli(d, ["task", "import", "fizzy"], configOf(config, { fizzy: { bin: join(d, "nope"), board: "b1", columns: [] } })).code, 1)
 })
 
-test("a column's name says where its cards go; one that isn't known is for the inbox", () => {
+test("a column's name says where its cards go; one that isn't known is a maybe", () => {
   const to = (name: string) => columnFor({ column: { name } })
-  assert.deepEqual(["In Progress", "Doing", "Today", "To do", "Someday", "Done", "Ideas", ""].map(to), ["doing", "doing", "next", "next", "later", "done", "inbox", "inbox"])
+  assert.deepEqual(["In Progress", "Doing", "Today", "To do", "Not now", "Someday", "Habits", "Done", "Maybe", "Ideas", ""].map(to), ["in-progress", "in-progress", "today", "today", "not-now", "not-now", "habits", "done", "maybe", "maybe", "maybe"])
+  assert.deepEqual(checkTasks({ next: 5, tasks: ["later", "inbox", "next", "doing"].map((column, i) => ({ n: i + 1, title: "x", column, steps: [], comments: [], created: "2026-12-09T12:00:00Z" })) }).tasks.map((t) => t.column), ["not-now", "maybe", "today", "in-progress"], "a file with the first names still opens")
   assert.equal(columnFor({ column: { name: "Today" }, closed: true }), "done")
 })

@@ -7,8 +7,10 @@ node_modules/
 icudt*.dat
 *.ll
 *.tmp
+/scripts/.check-*
 .DS_Store
 config.json
+connections.json
 cache.json
 .env
 .env.*

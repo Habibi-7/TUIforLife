@@ -4,17 +4,18 @@
 import { type Color, createDrag, createTransition, type DragSample, type Frame, type Key, type Rect, type StyleInput, text, truncate } from "tui"
 import { dayScore } from "./compound.ts"
 import { complete } from "./form.ts"
-import { counts, type Verdict } from "./happened.ts"
-import { VIEW_FROM, ZOOMS } from "./lanes.ts"
+import type { Verdict } from "./happened.ts"
+import { VIEW_FROM, ZOOMS } from "./day-lay.ts"
 import { by } from "./log.ts"
 import { addDays, blockKey, type Cal, type CalEvent, dayName, hm, type Kind, nameOf, type Row, shortDate, toMin, type Wall, weekday } from "./model.ts"
-import type { Host, Part, Thing } from "./part.ts"
+import { hintsFor } from "./keys.ts"
+import type { Host, Hours, Part, PartMenu, Thing } from "./part.ts"
 import { dotField, drawDots, makeDots } from "./pixels.ts"
 import { type History, history, verdictsOf } from "./score.ts"
 import { dirStamp, known, loadPlan, readStreaks, stamp } from "./store.ts"
-import { ASK, BOX_BG, CUR_BG, DONE, isLight, LAV, LEVER, MISSED, RAMP, RED, S, SEL_BG, SEL_BG_DARK, SEL_MARK_DARK, SEL_MARK_LIGHT, TXT, within, wrap } from "./theme.ts"
+import { BOX_BG, CUR_BG, DONE, isLight, LAV, LEVER, MISSED, NOWHERE, RAMP, RED, S, SEL_BG, SEL_BG_DARK, SEL_MARK_DARK, SEL_MARK_LIGHT, TXT, within, wrap } from "./theme.ts"
 import { busy, placeDay, type Spot } from "./week-lay.ts"
-import { addBlock, cantBe, dayWords, LAST, moveBlock, putBlock, toggleDone, toggleSkip } from "./week-move.ts"
+import { addBlock, cantBe, copyBlock, dayWords, LAST, moveBlock, putBlock, toggleDone, toggleSkip } from "./week-move.ts"
 
 export interface WeekHost extends Host {
   /** Every calendar event known, for days with no plan file (loadPlan takes them). */
@@ -25,12 +26,18 @@ export interface WeekHost extends Host {
   past?: () => History
   /** Asks the calendars for the week of a day, once. */
   fetch?: (ymd: string) => void
+  /** Where the pointer is, or null while something is open over the week. */
+  pointer?: () => { x: number; y: number } | null
 }
 export interface Week extends Part {
   /** Opens on the week of this day, with it selected. */
   show: (ymd: string) => void
   /** The selected block in one line, for the footer. */
   detail: (frame: Frame, r: Rect) => void
+  /** The selected day and block, and where the block is drawn. */
+  at: () => { day: string; key: string; rect: Rect }
+  /** The screen row of the hours a place is on, or -1. */
+  hourRow: (at: { x: number; y: number } | null) => number
 }
 
 /** The hours' column. */
@@ -40,9 +47,9 @@ const AWAKE = 16 * 60
 /** A dragged block lands on quarter hours. */
 const SNAP = 15
 const DOUBLE_CLICK_MS = 450
-/** The lanes a new block can go in, by what they're called. Tab goes through them. */
-const LANES: Kind[] = ["open", "lever", "fixed", "habit"]
-const LANE_NAMES: Record<Kind, string> = { open: "life", lever: "lever", fixed: "fixed", habit: "habit", buffer: "buffer" }
+/** The kinds a new block can be, by what they're called. Tab goes through them. */
+const LANES: Kind[] = ["open", "lever", "habit"]
+const LANE_NAMES: Record<Kind, string> = { open: "life", lever: "lever", habit: "habit", buffer: "buffer" }
 
 /** One day of the week, as read. */
 interface Day {
@@ -78,7 +85,12 @@ interface Drag {
   grab: number
   x: number
   y: number
+  /** Whether ⌥ (or ⇧, where the terminal passes it on) is held: a copy lands, and the block stays. */
+  held: boolean
+  /** The same, by c. */
+  copy: boolean
 }
+const copies = (d: Drag): boolean => d.what === "move" && (d.held || d.copy)
 /** Where a drag would land. */
 interface Landing {
   day: string
@@ -92,7 +104,7 @@ interface Naming {
   end: number
   text: string
   kind: Kind
-  /** The lane was picked with Tab, so a known name doesn't change it. */
+  /** The kind was picked with Tab, so a known name doesn't change it. */
   picked: boolean
 }
 /** A cell range that does something when pressed: a block, or a word of the top line. */
@@ -204,18 +216,18 @@ function nameLines(title: string, room: number, most: number): string[] {
   return [...lines.slice(0, most - 1), truncate(lines.slice(most - 1).join(" "), room)]
 }
 
-/** A block's verdict as one sign, like the day's lanes. Blocks that don't count only show what's known. */
-function signOf(row: Row, v: Verdict | undefined): { sign: string; fg: Color } | null {
+/** A block's verdict as one sign, like on the day. Nothing when nobody said. */
+function signOf(v: Verdict | undefined): { sign: string; fg: Color } | null {
   if (!v || v.state === "ahead") return null
   if (v.state === "done") return { sign: v.how === "usual" ? "≈" : "✓", fg: DONE }
   if (v.state === "skipped") return { sign: "–", fg: TXT.faint }
   if (v.state === "missed") return { sign: "✗", fg: MISSED }
-  return counts(row) ? { sign: "?", fg: ASK } : null
+  return null
 }
 
-/** Levers stand out, fixed blocks are quiet, the rest sits between. */
-const inkOf = (r: Row): Color => (r.skipped ? TXT.faint : r.kind === "lever" ? LEVER : r.kind === "habit" ? LAV : r.kind === "open" ? TXT.primary : r.kind === "fixed" ? TXT.secondary : TXT.faint)
-const DENSITY: Record<Kind, number> = { lever: 0.95, habit: 0.7, open: 0.7, fixed: 0.55, buffer: 0.25 }
+/** Levers stand out, life is white, and buffers are quiet. */
+const inkOf = (r: Row): Color => (r.skipped ? TXT.faint : r.kind === "lever" ? LEVER : r.kind === "habit" ? LAV : r.kind === "open" ? TXT.primary : TXT.faint)
+const DENSITY: Record<Kind, number> = { lever: 0.95, habit: 0.7, open: 0.55, buffer: 0.25 }
 
 export function createWeek(host: WeekHost): Week {
   const dir = host.dataDir
@@ -321,6 +333,14 @@ export function createWeek(host: WeekHost): Week {
       return { row: saved, day: to.day, what: `${row.title}: ${to.day === from ? "" : `${dayWords(to.day)}, `}${saved.start}-${saved.end}.${kept}` }
     })
   }
+  /** Leaves the block where it is and puts another like it there. */
+  function copy(row: Row, from: string, to: Landing) {
+    if (to.day === from && hm(to.start) === row.start) return
+    edit((): { row: Row; day: string; what: string } => {
+      const saved = copyBlock(dir, from, blockKey(row), to.day, to.start, to.end, host.events(), you())
+      return { row: saved, day: to.day, what: `Copied ${row.title} to ${dayWords(to.day)}, ${saved.start}-${saved.end}${row.card !== undefined ? ", for the same task" : ""}.` }
+    })
+  }
   /** , . - = and Shift+←→: the selected block by minutes, length, or days. */
   function nudge(shift: number, stretch: number, byDays: number) {
     const row = focused()
@@ -397,7 +417,7 @@ export function createWeek(host: WeekHost): Week {
     else if (key.name === "char" && key.ctrl) {
       if (key.text === "u") n.text = ""
     } else if (key.name === "char" || key.name === "paste") n.text += (key.text ?? "").replace(/[\r\n]+/g, " ")
-    // A name you've had before goes in the lane it had.
+    // A name you've had before gets the kind it had.
     const before = n.picked ? undefined : names(n).get(nameOf(n.text))
     if (before && n.text.trim()) n.kind = before.kind
   }
@@ -408,6 +428,13 @@ export function createWeek(host: WeekHost): Week {
   function columnAt(g: Grid, x: number): number {
     for (let k = 6; k > 0; k--) if (x >= g.xs[k]) return k
     return 0
+  }
+  /** The time a double-click on a grid row starts a block at, and what the hours column shows there. */
+  const timeAt = (g: Grid, row: number): number => Math.min(LAST + 1 - 2 * SNAP, Math.floor((row * g.scale) / SNAP) * SNAP)
+  /** The screen row of the hours the pointer is on, from the times to the last day, or -1. */
+  function hourRow(at: { x: number; y: number } | null): number {
+    const g = st.grid
+    return at && g && at.x >= g.rect.x - GUT && at.x < g.rect.x + g.rect.columns && at.y >= g.rect.y && at.y < g.rect.y + g.rect.rows && gridRow(g, at.y) * g.scale <= LAST ? at.y : -1
   }
   /** Where a drag would land now. A block keeps its length, even past midnight: then letting go says why it can't. */
   function landing(d: Drag): Landing {
@@ -436,6 +463,7 @@ export function createWeek(host: WeekHost): Week {
       if (!st.drag || !g) return
       st.drag.x = s.x
       st.drag.y = s.y
+      st.drag.held = s.key.alt || s.key.shift
       // At the edge the hours scroll along.
       if (s.y < g.rect.y) scroll(-1)
       else if (s.y >= g.rect.y + g.rect.rows) scroll(1)
@@ -450,7 +478,8 @@ export function createWeek(host: WeekHost): Week {
     const to = landing(d)
     if (d.what === "new") return startNaming(d.day, to.start, to.end)
     const row = dayAt(d.day)?.rows.find((r) => blockKey(r) === d.key)
-    if (row) move(row, d.day, to)
+    if (row && copies(d)) copy(row, d.day, to)
+    else if (row) move(row, d.day, to)
     else host.say("Nothing changed: that block changed meanwhile; try again")
   }
 
@@ -527,7 +556,7 @@ export function createWeek(host: WeekHost): Week {
   /** One block: a colored edge, its name on as many rows as it needs and has, and the calendar's texture under it. */
   function block(frame: Frame, s: Spot, at: Rect, clip: Rect, row: Row, v: Verdict | undefined, look: { current: boolean; past: boolean; selected: boolean; away: boolean; selBg: Color; selMark: Color }, solid: Set<number>) {
     const ramp = look.away ? RAMP.dim : look.current ? RAMP.red : row.kind === "lever" ? RAMP.lever : ((row.cal !== undefined ? host.ramps?.get(row.cal) : undefined) ?? RAMP.block)
-    const sign = signOf(row, v)
+    const sign = signOf(v)
     const solidAt = (x: number, y: number, n: number) => {
       for (let k = 0; k < n; k++) solid.add(y * 4096 + x + k)
     }
@@ -539,7 +568,7 @@ export function createWeek(host: WeekHost): Week {
     }
     const ink = look.away ? TXT.faint : look.selected || look.current ? TXT.primary : inkOf(row)
     const bg = look.selected && !look.away ? look.selBg : look.current ? CUR_BG : undefined
-    const edgeInk = look.selected ? look.selMark : hexOf(ramp[ramp.length - (row.kind === "fixed" ? 2 : 1)])
+    const edgeInk = look.selected ? look.selMark : hexOf(ramp[ramp.length - (row.kind === "open" ? 2 : 1)])
     // Scrolled past its start, the name stays with the part that's still in view.
     const head = Math.min(at.rows - 1, Math.max(0, clip.y - at.y))
     for (let y = 0; y < at.rows; y++) text(frame, at.x, at.y + y, " ".repeat(at.columns), y === head && bg ? { bg } : 0, clip)
@@ -672,7 +701,7 @@ export function createWeek(host: WeekHost): Week {
         else {
           const current = isToday && toMin(row.start) <= now.min && toMin(row.end) > now.min
           const past = d.ymd < now.ymd || (isToday && toMin(row.end) <= now.min)
-          const away = st.drag !== null && st.drag.day === d.ymd && st.drag.key === blockKey(row)
+          const away = st.drag !== null && !copies(st.drag) && st.drag.day === d.ymd && st.drag.key === blockKey(row)
           // One cell of air on the right, where there's room for it.
           const body = { x: at.x, y: at.y, columns: s.w >= 9 && s.x + s.w < w ? s.w - 1 : s.w, rows: at.rows }
           block(frame, s, body, g.rect, row, d.verdicts[s.i], { current, past, selected: s.i === sel && !st.drag, away, selBg, selMark }, solid)
@@ -689,13 +718,24 @@ export function createWeek(host: WeekHost): Week {
       if (isToday && nowY >= rect.y && nowY < rect.y + rect.rows) for (let c = 0; c < w; c++) if (!solid.has(nowY * 4096 + x + c)) text(frame, x + c, nowY, "─", { fg: RED, bold: true }, g.rect)
     })
     if (nowY >= rect.y && nowY < rect.y + rect.rows) text(frame, r.x, nowY, hm(now.min), S.nowLabel)
+    // Over the hours: the time under the pointer; during a drag, the times it would land on.
+    const write = (y: number, min: number): void => {
+      if (y >= rect.y && y < rect.y + rect.rows && min <= LAST) text(frame, r.x, y, hm(min), { fg: selMark, bold: true })
+    }
+    if (to) {
+      write(yOf(Math.floor(to.end / scale)), to.end)
+      write(yOf(Math.floor(to.start / scale)), to.start)
+    } else if (!st.naming) {
+      const y = hourRow(host.pointer ? host.pointer() : null)
+      if (y >= 0) write(y, timeAt(g, gridRow(g, y)))
+    }
     if (list.every((d) => !d.rows.length && !d.error) && !st.naming && !st.drag) {
       const say = " Nothing planned this week. Drag over a day, or press n, to add a block. "
       text(frame, g.rect.x + Math.max(0, Math.floor((g.rect.columns - say.length) / 2)) + dx, rect.y + Math.floor(rect.rows / 3), say, S.secondary, g.rect)
     }
     if (st.drag && to) {
       const late = to.end > LAST
-      const title = st.drag.title || "New block"
+      const title = `${copies(st.drag) ? "+ " : ""}${st.drag.title || "New block"}`
       const span = late ? "past midnight" : `${hm(to.start)}-${hm(to.end)}`
       const one = Math.ceil(to.end / scale) - Math.floor(to.start / scale) < 2
       ghost(frame, g, to, one ? [late ? span : `${hm(to.start)} ${title}`] : [span, title], late, 1)
@@ -714,9 +754,9 @@ export function createWeek(host: WeekHost): Week {
     x = text(frame, x + 2, r.y, `${row.start}-${row.end}`, S.secondary, clip)
     if (row.cal !== undefined) x = text(frame, x + 2, r.y, row.cal, S.secondary, clip)
     if (row.lever !== undefined) x = text(frame, x + 2, r.y, `Lever: ${row.lever}`, S.leverText, clip)
-    const m = signOf(row, d.verdicts[i])
+    const m = signOf(d.verdicts[i])
     const state = d.verdicts[i]?.state
-    if (m) x = text(frame, x + 2, r.y, `${m.sign} ${state === "done" ? "done" : state === "missed" ? "not done" : state === "skipped" ? "skipped" : "not confirmed"}`, { fg: m.fg }, clip)
+    if (m) x = text(frame, x + 2, r.y, `${m.sign} ${state === "done" ? "done" : state === "missed" ? "not done" : "skipped"}`, { fg: m.fg }, clip)
     if (row.why !== undefined) text(frame, x + 2, r.y, `“${row.why}”`, S.primary, clip)
   }
 
@@ -763,13 +803,13 @@ export function createWeek(host: WeekHost): Week {
       return true
     }
     if (again) {
-      const start = Math.min(LAST + 1 - 2 * SNAP, Math.floor((at * g.scale) / SNAP) * SNAP)
+      const start = timeAt(g, at)
       startNaming(day, start, Math.min(LAST, start + 60))
       return true
     }
     held = row
-      ? { what: hit && hit.last === m.y ? "end" : "move", key: blockKey(row), title: row.title, day, start: toMin(row.start), end: toMin(row.end), grab: at, x: m.x, y: m.y }
-      : { what: "new", key: "", title: "", day, start: 0, end: 0, grab: at, x: m.x, y: m.y }
+      ? { what: hit && hit.last === m.y && !key.alt && !key.shift ? "end" : "move", key: blockKey(row), title: row.title, day, start: toMin(row.start), end: toMin(row.end), grab: at, x: m.x, y: m.y, held: false, copy: false }
+      : { what: "new", key: "", title: "", day, start: 0, end: 0, grab: at, x: m.x, y: m.y, held: false, copy: false }
     drag.mouse(key, frame)
     return true
   }
@@ -783,14 +823,19 @@ export function createWeek(host: WeekHost): Week {
       const to = i < 0 ? nearest(d.rows, st.sel.min) : Math.max(0, Math.min(d.rows.length - 1, i + (name === "up" || ch === "k" ? -1 : 1)))
       select(st.day, d.rows[to])
       st.reveal = true
-    } else if (ch === "[" || name === "pageup") goDay(addDays(st.day, -7))
-    else if (ch === "]" || name === "pagedown") goDay(addDays(st.day, 7))
+    } else if (ch === "[") goDay(addDays(st.day, -7))
+    else if (ch === "]") goDay(addDays(st.day, 7))
+    else if (name === "pageup" || name === "pagedown") scroll((name === "pageup" ? -1 : 1) * Math.max(1, (st.grid?.rect.rows ?? 10) - 2))
     else if (ch === "t") goDay(host.clock().ymd)
-    else if (name === "enter" || ch === "e") host.goBlock(st.day, d && i >= 0 ? blockKey(d.rows[i]) : "")
+    else if (name === "enter") host.goBlock(st.day, d && i >= 0 ? blockKey(d.rows[i]) : "")
+    else if (ch === "e") host.editBlock(st.day, d && i >= 0 ? blockKey(d.rows[i]) : "")
     else if (ch === "n") nameNew()
-    else if (ch === "d") toggle("done")
+    else if (ch === "c") {
+      const row = focused()
+      if (row) copy(row, st.day, { day: addDays(st.day, 1), start: toMin(row.start), end: toMin(row.end) })
+    } else if (ch === "d") toggle("done")
     else if (ch === "x") toggle("skip")
-    else if (ch === "D" || name === "delete") remove()
+    else if (ch === "D" || name === "delete" || name === "backspace") remove()
     else if (ch === ",") nudge(-SNAP, 0, 0)
     else if (ch === ".") nudge(SNAP, 0, 0)
     else if (ch === "-") nudge(0, -SNAP, 0)
@@ -807,8 +852,11 @@ export function createWeek(host: WeekHost): Week {
   }
   function keys(key: Key, frame: Frame): boolean {
     if (key.name === "mouse") return mouse(key, frame)
-    // Esc puts a dragged block back; other keys wait until it's let go.
-    if (st.drag) return true
+    // Esc puts a dragged block back; c makes it a copy; other keys wait until it's let go.
+    if (st.drag) {
+      if (key.name === "char" && key.text === "c") st.drag.copy = !st.drag.copy
+      return true
+    }
     if (st.naming) {
       typeName(st.naming, key)
       return true
@@ -830,19 +878,30 @@ export function createWeek(host: WeekHost): Week {
       if (!h.key) out.push({ x: h.x, y: h.y, columns: h.columns, rows: h.rows, kind: "day", ref: h.day, text: `${dayWords(h.day)}, ${d && d.rows.length ? `${d.rows.length} blocks, ${hours(d.planned)} planned` : "nothing planned"}` })
       if (!row) continue
       const y = Math.max(h.y, g.rect.y)
-      out.push({ x: h.x, y, columns: h.columns, rows: Math.min(h.y + h.rows, g.rect.y + g.rect.rows) - y, kind: "block", ref: `${h.day} ${row.start}`, text: `${dayWords(h.day)} ${row.start}-${row.end} ${row.title}` })
+      out.push({ x: h.x, y, columns: h.columns, rows: Math.min(h.y + h.rows, g.rect.y + g.rect.rows) - y, kind: "block", ref: blockKey(row), text: `${dayWords(h.day)} ${row.start}-${row.end} ${row.title}` })
     }
     return out
   }
 
+  /** Where the selected block is on screen. */
+  function where(): Rect {
+    const h = st.hits.find((x) => x.day === st.day && x.key !== "" && x.key === st.sel.key)
+    return h ? { x: h.x, y: h.y, columns: h.columns, rows: h.rows } : NOWHERE
+  }
+  function verdictOf(row: Row): Verdict | undefined {
+    const d = dayAt(st.day)
+    return d ? d.verdicts[d.rows.indexOf(row)] : undefined
+  }
+
   function hints(): [string, string][] {
-    if (st.naming) return [["⏎", "add it"], ["tab", `lane: ${LANE_NAMES[st.naming.kind]}`], ["→", "take the suggestion"], ["esc", "drop it"]]
+    if (st.naming) return [["⏎", "add it"], ["tab", `kind: ${LANE_NAMES[st.naming.kind]}`], ["→", "take the suggestion"], ["esc", "drop it"]]
     if (st.drag) {
       const to = landing(st.drag)
-      const where = `${st.drag.title || "New block"}: ${dayWords(to.day)}, ${cantBe(to.start, to.end) ? "past midnight, so it can't go here" : `${hm(to.start)}-${hm(to.end)}`}`
-      return [["let go", where], ["esc", st.drag.what === "new" ? "never mind" : "leave it as it was"]]
+      const where = `${copies(st.drag) ? "copy " : ""}${st.drag.title || "New block"}: ${dayWords(to.day)}, ${cantBe(to.start, to.end) ? "past midnight, so it can't go here" : `${hm(to.start)}-${hm(to.end)}`}`
+      const more: [string, string][] = st.drag.what === "move" ? [["c", copies(st.drag) ? "move it instead" : "copy it (or hold ⌥)"]] : []
+      return [["let go", where], ...more, ["esc", st.drag.what === "new" ? "never mind" : "leave it as it was"]]
     }
-    return [["↑↓←→", "select"], ["⏎", "open"], ["n", "new"], ["[ ]", "week"], ["t", "today"], ["⇧←→", "move"], [", .", "15 min"], ["esc", "back"], ["d", "done"], ["x", "skip"], ["D", "remove"], ["u", "undo"], ["z", "zoom"], ["?", "all keys"]]
+    return [...hintsFor("↑↓"), ["←→", "day"], ...hintsFor("[ ]", "⇧+arrows", "space", "tab", "i", "⏎", "n", "e", "c", "d", "x", "D", "u", "t", "z", "esc", "?")]
   }
 
   return {
@@ -865,8 +924,28 @@ export function createWeek(host: WeekHost): Week {
     detail,
     keys,
     things,
+    hours: (): Hours[] => {
+      const g = st.grid
+      return g ? [0, 1, 2, 3, 4, 5, 6].map((k): Hours => ({ day: addDays(mondayOf(st.day), k), x: g.xs[k], columns: g.xs[k + 1] - g.xs[k] - 1, y: g.rect.y, rows: g.rect.rows, from: g.top, scale: g.scale })) : []
+    },
+    menu: (): PartMenu | null => {
+      const row = focused()
+      if (!row) return null
+      const v = verdictOf(row)
+      const at = where()
+      const lines: [string, string][] = [["e", "Change it"]]
+      if (st.day <= host.clock().ymd) lines.push(["d", v?.state === "done" ? "Not done after all" : "Done"])
+      lines.push(["x", row.skipped ? "Count it again" : "Skip: it couldn't happen"], [".", "15 minutes later"], [",", "15 minutes earlier"], ["=", "15 minutes longer"], ["-", "15 minutes shorter"], ["c", "Copy it to the next day"], ["D", "Take it off the day"])
+      return { title: row.title, lines, x: at.x + 2, y: at.y + 1 }
+    },
+    at: (): { day: string; key: string; rect: Rect } => {
+      const row = focused()
+      return { day: st.day, key: row ? blockKey(row) : "", rect: where() }
+    },
     hints,
     // A drag counts too: v or q mustn't leave with a block in the air.
+    hourRow,
     typing: (): boolean => st.naming !== null || st.drag !== null,
+    busy: (): boolean => st.naming !== null || st.drag !== null,
   }
 }

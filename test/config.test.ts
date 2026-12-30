@@ -9,7 +9,7 @@ import type { Io } from "../src/args.ts"
 import { runCli } from "../src/cli.ts"
 import { checkConfig, configPath, readConfig } from "../src/config.ts"
 import { makeClock, type Row } from "../src/model.ts"
-import { planPath, readPlan, syncPlan } from "../src/store.ts"
+import { checkRow, planPath, readPlan, syncPlan } from "../src/store.ts"
 
 const SECRET = "https://calendar.google.com/calendar/ical/sam%40example.com/private-0123456789abcdef/basic.ics"
 
@@ -40,7 +40,7 @@ test("init makes a private folder and config; no config at all still works", () 
 
 test("calendar add: a secret link read from stdin is stored privately and never printed", () => {
   const d = fresh()
-  const r = run(d, ["calendar", "add", "School", "--ics", "-", "--kind", "fixed"], { stdin: () => SECRET + "\n" })
+  const r = run(d, ["calendar", "add", "School", "--ics", "-", "--kind", "open"], { stdin: () => SECRET + "\n" })
   assert.equal(r.code, 0)
   assert.ok(!r.out.includes("private-0123456789abcdef"), "not in the output")
   assert.ok(r.out.includes("calendar.google.com/…(hidden)"))
@@ -110,7 +110,7 @@ test("sync: no calendars is a usage error; a calendar that fails leaves the plan
 
 test("older files: a bare HEY event number reads as hey:N; blocks of a disconnected calendar stay", () => {
   const d = fresh()
-  run(d, ["plan", "add", "today", "--start", "09:00", "--end", "10:00", "--title", "Class", "--kind", "fixed"])
+  run(d, ["plan", "add", "today", "--start", "09:00", "--end", "10:00", "--title", "Class", "--kind", "open"])
   const raw = JSON.parse(readFileSync(planPath(d, "2026-12-09"), "utf8"))
   raw.rows[0].event = 184488871
   writeFileSync(planPath(d, "2026-12-09"), JSON.stringify(raw))
@@ -121,4 +121,12 @@ test("older files: a bare HEY event number reads as hey:N; blocks of a disconnec
   assert.deepEqual(s.plan.rows.map((r: Row) => r.title), ["Class"])
   assert.equal(syncPlan(plan, [], "2026-12-09", ["hey"]).plan.rows.length, 0, "while HEY is set up, a vanished event takes its block")
   assert.equal(statSync(planPath(d, "2026-12-09")).mode & 0o777, 0o600, "data files are private")
+})
+
+test("fixed was a kind once: files, calendars and commands that still say it mean life", () => {
+  const d = fresh()
+  assert.equal(checkRow({ start: "09:00", end: "10:00", title: "Class", kind: "fixed" }).kind, "open")
+  assert.equal(checkConfig({ ics: [{ name: "School", url: "https://example.com/a.ics", kind: "fixed" }] }).ics[0].kind, "open")
+  assert.equal(run(d, ["add", "today", "Class", "09:00-10:00", "--lane", "fixed"]).code, 0)
+  assert.equal(readPlan(d, "2026-12-09")?.rows[0].kind, "open")
 })

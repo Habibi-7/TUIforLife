@@ -1,7 +1,7 @@
-// Asking: circling and clicking things, the floating bar, and what an answer may do. The model is
+// Asking: picking things and times, the floating bar, and what an answer may do. The model is
 // always a made-up one here. Run: npm test
 import assert from "node:assert/strict"
-import { cpSync, existsSync, mkdtempSync } from "node:fs"
+import { cpSync, existsSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -10,14 +10,14 @@ import { fetched, heyEvent, must, quiet, TEST_CONFIG } from "./setup.ts"
 import type { Think } from "../src/ask.ts"
 import { allow, allowAll, ALLOWED } from "../src/ask-allow.ts"
 import { covered, place } from "../src/ask-bar.ts"
-import { circled, inside, type Point } from "../src/ask-loop.ts"
+import { freeTimes, spanBetween, spanOf, strays, thingAt } from "../src/ask-pick.ts"
 import { readAnswer } from "../src/ask-prompt.ts"
 import { runCli } from "../src/cli.ts"
 import type { Io } from "../src/args.ts"
 import { by } from "../src/log.ts"
 import { eventRows, makeClock, type Row, rowOf } from "../src/model.ts"
-import type { Thing } from "../src/part.ts"
-import { filesNow, planOf, readPlan, syncPlan, writePlan } from "../src/store.ts"
+import type { Hours, Thing } from "../src/part.ts"
+import { filesNow, planOf, readActual, readPlan, syncPlan, writeActual, writePlan } from "../src/store.ts"
 import { answerIn, createThinker, thinkArgs } from "../src/think.ts"
 import { createUsman } from "../src/view.ts"
 
@@ -60,7 +60,7 @@ function setup(answers: (string | Error)[] | null, columns = 140, rows = 45, tol
   const plan = (day = DAY) => readPlan(d, day)?.rows ?? []
   if (told) {
     // Most tests are about a person who has asked before.
-    cpSync(join(d, "streaks.json"), join(d, "ask.json"))
+    writeFileSync(join(d, "ask.json"), '{"version":2}')
   }
   return { d, usman, app, prompts, mouse, at, loop, rest, settle, say, plan }
 }
@@ -70,15 +70,27 @@ const files = (d: string) => JSON.stringify([...filesNow(d)])
 const thing = (x: number, y: number, columns: number, rows: number, text: string): Thing => ({ x, y, columns, rows, kind: "block", ref: text, text })
 const names = (t: Thing[]) => t.map((x) => x.text).join(" ")
 
-test("a loop picks what has its center or most of itself inside", () => {
-  const all = [thing(10, 10, 10, 2, "in"), thing(18, 14, 30, 2, "half"), thing(60, 10, 10, 2, "out")]
-  const box: Point[] = [{ x: 8, y: 8 }, { x: 30, y: 8 }, { x: 30, y: 18 }, { x: 8, y: 18 }]
-  assert.ok(inside(box, 15, 11))
-  assert.equal(names(circled(all, box)), "in")
-  assert.equal(names(circled(all, [...box.slice(0, 1), { x: 40, y: 8 }, { x: 40, y: 18 }, box[3]])), "in half")
-  assert.equal(names(circled(all, [{ x: 61, y: 10 }, { x: 63, y: 10 }, { x: 63, y: 11 }, { x: 61, y: 11 }])), "out", "a small loop on a big thing")
-  assert.equal(names(circled(all, Array.from({ length: 30 }, (_x, i) => ({ x: 5 + i, y: 11 })))), "in", "a stroke through it")
-  assert.equal(names(circled(all, [{ x: 90, y: 30 }, { x: 99, y: 30 }, { x: 99, y: 39 }, { x: 90, y: 39 }])), "")
+test("a point is the smallest thing there, and rows of the hours are exact times", () => {
+  const block = thing(10, 10, 30, 4, "block")
+  const day: Thing = { x: 0, y: 0, columns: 100, rows: 40, kind: "day", ref: DAY, text: "day" }
+  assert.equal(thingAt([day, block], 12, 11), block)
+  assert.equal(thingAt([day, block], 2, 2), day)
+  assert.equal(thingAt([block], 2, 2), null)
+  const h: Hours = { day: DAY, x: 7, columns: 50, y: 10, rows: 20, from: 480, scale: 30 }
+  assert.deepEqual(spanBetween(h, 12, 14), { day: DAY, start: 540, end: 630 })
+  assert.deepEqual(spanBetween(h, 14, 12), spanBetween(h, 12, 14), "dragged up is the same time")
+  assert.deepEqual(spanBetween(h, 99, 29), { day: DAY, start: 1050, end: 1080 }, "it stops at the edge")
+  assert.deepEqual(spanOf(`${DAY} 09:00-10:30`), { day: DAY, start: 540, end: 630 })
+  assert.deepEqual(freeTimes(h, []).map((x) => [x.start, x.end]), [[480, 1080]])
+})
+
+test("an answer keeps to the time that was picked, unless the words name another", () => {
+  const at = [{ day: DAY, start: 960, end: 1050 }]
+  const ok = [["add", DAY, "Read", "16:00-17:00"], ["did", DAY, "16:30-17:30", "Read"], ["task", "add", "Read"], ["rm", DAY, "09:00"], ["edit", DAY, "19:05", "16:00-17:00"], ["move", "19:05", DAY, "16:00"]]
+  for (const c of ok) assert.equal(strays([c], at, "read here"), "", c.join(" "))
+  for (const c of [["add", DAY, "Read", "14:00-15:00"], ["add", NEXT, "Read", "16:00-17:00"], ["did", DAY, "16:30-18:00", "Read"], ["move", "19:05", DAY, "18:00"]]) assert.match(strays([c], at, "read here"), /they picked 2026-12-09 16:00-17:30/, c.join(" "))
+  assert.equal(strays([["add", DAY, "Read", "14:00-15:00"]], at, "read at 2"), "")
+  assert.equal(strays([["add", DAY, "Read", "14:00-15:00"]], [], "read"), "")
 })
 
 test("the bar is always on the screen and off what was picked, while there's room", () => {
@@ -91,33 +103,61 @@ test("the bar is always on the screen and off what was picked, while there's roo
   }
 })
 
-test("circling a block lights it, keeps the screen, and opens the bar beside it", () => {
-  const { app, usman, at, loop, rest } = setup([])
+test("dragging down the hours picks exactly those times, which show where they are and in the bar", async () => {
+  const { app, at, loop, rest, say, prompts, plan, usman } = setup([reply([["add", DAY, "Walk", "16:00-17:00"]])])
   app.press("i")
-  assert.ok(app.find("Circle something, click it, or just type"))
-  const p = at("14:30 Stat")
-  loop([[p.x - 2, p.y - 1], [p.x + 8, p.y - 1], [p.x + 26, p.y - 1], [p.x + 26, p.y + 3], [p.x + 8, p.y + 3], [p.x - 2, p.y + 3]])
+  assert.ok(app.find("Click things or drag over hours, then type"))
+  const y = at(" 16:00").y
+  loop([[30, y], [34, y + 1]])
   rest()
-  assert.ok(app.find("14:30 Stat"), "what was circled is still readable")
-  assert.equal(app.cell(p.x + 2, p.y).bg, "#343a8c")
-  assert.ok(app.find("14:30-15:50 Statistics"), "a chip")
-  assert.ok(app.find("push this to tomorrow"))
-  assert.ok(app.screen().some((l) => /[\u2801-\u28ff]/.test(l)))
-  app.press("escape")
+  assert.ok(app.find("16:00-17:00"))
+  assert.ok(app.find("12:05 Lunch"), "the page stays as it was")
+  await say("a walk here")
+  assert.match(prompts[0], /a stretch of time: 2026-12-09 16:00-17:00/)
+  assert.match(prompts[0], /They pointed at: time 2026-12-09 16:00-17:00\./)
+  assert.equal(must(plan().find((r) => r.title === "Walk"), "Walk").start, "16:00")
   assert.equal(usman.state.page, "plan")
-  assert.ok(!app.find("push this to tomorrow"))
 })
 
-test("a click picks one, Alt-click adds, a chip's click drops it, and ←→ walk through them", () => {
-  const { app, mouse, at, rest } = setup([])
+test("an answer outside the picked time is sent back once with what's wrong", async () => {
+  const { app, at, loop, settle, say, prompts, plan } = setup([reply([["add", DAY, "Walk", "14:00-14:20"]]), reply([["add", DAY, "Walk", "16:00-16:30"]])])
+  app.press("i")
+  const y = at(" 16:00").y
+  loop([[30, y], [30, y + 1]])
+  await say("a walk here")
+  await settle()
+  assert.equal(prompts.length, 2)
+  assert.match(prompts[1], /they picked 2026-12-09 16:00-17:00/)
+  assert.deepEqual(plan().filter((r) => r.title === "Walk").map((r) => r.start), ["16:00"])
+})
+
+test("a click on empty hours picks that time; on a habit, the habit; a click again lets go", async () => {
+  const { app, at, rest, say, prompts } = setup([reply([], "ok")])
+  app.press("i")
+  const y = at(" 16:00").y
+  app.click(30, y)
+  rest()
+  assert.ok(app.find("16:00-16:30"))
+  app.click(30, y)
+  rest()
+  assert.ok(!app.find("16:00-16:30"))
+  const h = at("Writing  ")
+  app.click(h.x + 2, h.y)
+  rest()
+  await say("how is it going?")
+  assert.match(prompts[0], /habit[^\n]*Writing, \d+ days in a row/)
+})
+
+test("clicks add up, a chip's click drops one, and ←→ walk through things and free time", () => {
+  const { app, at, rest } = setup([])
   const a = at("14:30 Stat")
   const b = at("13:20 Calc")
   app.press("ctrl+k")
   app.click(a.x + 2, a.y)
   rest()
+  assert.equal(app.cell(a.x + 2, a.y).bg, "#343a8c")
   assert.ok(app.find("push this to tomorrow"))
-  mouse(8, b.x + 2, b.y)
-  mouse(8, b.x + 2, b.y, true)
+  app.click(b.x + 2, b.y)
   rest()
   assert.ok(app.find("move these to tomorrow"))
   const chip = at("14:30-15:50 Stat")
@@ -127,20 +167,52 @@ test("a click picks one, Alt-click adds, a chip's click drops it, and ←→ wal
   app.press("tab")
   assert.ok(app.find("› "))
   app.press("escape")
+  assert.ok(!app.find("─ Ask ─"))
   app.press("i")
   app.press("right")
   rest()
   assert.ok(app.find("What should happen?"))
 })
 
+test("the model is told what happened, by whom, and for which block; a private window only by its label", async () => {
+  const { d, app, say, prompts } = setup([reply([["did", DAY, "07:10-07:40", "Walk"]])])
+  writeActual(d, { date: DAY, entries: [{ start: "11:00", end: "11:50", title: "Library Job", source: "aw", block: "11:00 Library Job: weekly report", why: undefined }] } as unknown as Parameters<typeof writeActual>[1], by("agent"))
+  app.resize(140, 45)
+  app.press("i")
+  await say("I walked from 7:10 to 7:40")
+  assert.match(prompts[0], /what really happened on 2026-12-09/)
+  assert.match(prompts[0], /11:00-11:50 \| Library Job \| \w+ \| for 11:00 Library Job/)
+  assert.ok(readActual(d, DAY).entries.some((e) => e.title === "Walk" && e.start === "07:10"), "the past can be written")
+})
+
+test("the bar stays for more: any key types, what was said goes along, ctrl+z takes it back, Esc closes", async () => {
+  const { d, app, at, say, prompts, plan } = setup([reply([["add", DAY, "Call home", "16:00-16:30"]]), reply([["edit", DAY, "16:00", "16:30-17:00"]])])
+  const before = files(d)
+  app.press("i")
+  await say("call home at 4")
+  at("Added 16:00-16:30 Call home.")
+  app.type("x")
+  at("Added 16:00-16:30 Call home.")
+  app.press("backspace")
+  await say("make it half an hour later")
+  assert.match(prompts[1], /The person: call home at 4[\s\S]*Added 16:00-16:30 Call home[\s\S]*The person: make it half an hour later/)
+  assert.equal(must(plan().find((r) => r.title === "Call home"), "it").start, "16:30")
+  app.press("ctrl+z")
+  app.press("ctrl+z")
+  assert.equal(files(d), before)
+  app.press("escape")
+  assert.ok(!app.find("─ Ask ─"))
+})
+
 test("a plain spot is known by the words on it, not by what a click there does", async () => {
   const { app, at, prompts, rest, say } = setup([reply([], "ok")])
-  const p = at("Next  Stat")
+  // A click on the curve's name would make it big.
+  const p = at("COMPOUNDING")
   app.press("i")
-  app.click(p.x + 8, p.y)
+  app.click(p.x + 3, p.y)
   rest()
   await say("when is this?")
-  assert.match(prompts[0], /words on the screen: [^\n]*Statistics & Data Analysis/)
+  assert.match(prompts[0], /words on the screen: COMPOUNDING/)
 })
 
 // ---------- doing ----------
@@ -154,24 +226,20 @@ test("what's asked just happens, says so, and one u takes all of it back", async
   await say("push this to tomorrow, then reading")
   assert.deepEqual(plan(NEXT).map((r) => `${r.start} ${r.title} ${r.kind}`), ["16:00 Math lever", "17:00 Read habit"])
   assert.ok(!plan().some((r) => r.title === "Math"))
-  assert.ok(app.find("Moved Math and added reading (2 changes). u undoes it."))
+  assert.ok(app.find("Moved Math and added reading (2 changes). ctrl+z: undo"))
   assert.match(prompts[0], /block 2026-12-09 19:05: 19:05-19:30 Math/)
   assert.match(prompts[0], /The person: push this to tomorrow, then reading/)
+  app.press("escape")
   app.press("u")
   assert.equal(files(d), before)
-  app.frame.redraw()
-  assert.ok(!app.find("─ Ask ─"), "the line goes once it's undone")
 })
 
-test("one command says what it did itself, and its line leaves after a while", async () => {
-  const { app, say, settle } = setup([reply([["add", DAY, "Call home", "16:00-16:30"]], "Cleared your whole week")])
+test("one command says what it did itself, whatever the model claims", async () => {
+  const { app, say } = setup([reply([["add", DAY, "Call home", "16:00-16:30"]], "Cleared your whole week")])
   app.press("i")
   await say("call home at 4")
-  assert.ok(app.find("Added 16:00-16:30 Call home. u undoes it."))
+  assert.ok(app.find("Added 16:00-16:30 Call home. ctrl+z: undo"))
   assert.ok(!app.find("whole week"))
-  app.advance(6000)
-  await settle()
-  assert.ok(!app.find("─ Ask ─"))
 })
 
 test("if one command fails, everything goes back; the model gets one more try", async () => {
@@ -191,7 +259,7 @@ test("if one command fails, everything goes back; the model gets one more try", 
   two.app.press("i")
   await two.say("tidy up")
   await two.settle()
-  assert.ok(two.app.find("Removed 19:05-19:30 Math. u undoes it."))
+  assert.ok(two.app.find("Removed 19:05-19:30 Math. ctrl+z: undo"))
 })
 
 test("Esc cancels, keeps the words, and a late answer does nothing", async () => {
@@ -214,7 +282,7 @@ test("Esc cancels, keeps the words, and a late answer does nothing", async () =>
   assert.equal(slow.state.undo.length, 0)
 })
 
-test("a question gets an answer that stays until a key, wrapped and at most 8 lines", async () => {
+test("a question gets an answer that stays until Esc, wrapped and at most 8 lines", async () => {
   const { d, app, say } = setup([reply([], "Because of the lecture. ".repeat(40))])
   const before = files(d)
   app.press("i")
@@ -222,8 +290,10 @@ test("a question gets an answer that stays until a key, wrapped and at most 8 li
   assert.ok(app.find("Because of the lecture."))
   assert.equal(app.screen().filter((l) => l.includes("the lecture")).length, 8)
   app.press("x")
+  assert.ok(app.find("Because of the lecture."), "typing doesn't close it")
+  app.press("escape")
   assert.ok(!app.find("Because of the lecture."))
-  assert.equal(files(d), before, "the key only closed it")
+  assert.equal(files(d), before)
 })
 
 test("a question back is answered in the same exchange", async () => {
@@ -249,7 +319,7 @@ test("reading first: what a command prints goes back to the model, and a change 
 test("only commands on the list run, with their own flags", () => {
   const no = [
     ["config", "set", "name", "x"], ["calendar", "rm", "School"], ["sync"], ["init"], ["put", DAY], ["doctor"], ["habit", "rm", "Piano", "--force"], ["rule", "add", "x"],
-    ["did", "rm", "10:00-11:00"], ["connect", "x"], ["import", "f"], ["photo", "f"], ["plan", "put", DAY], ["help"], [], [""],
+    ["connect", "x"], ["import", "f"], ["photo", "f"], ["plan", "put", DAY], ["help"], [], [""],
     ["add", DAY, "x", "10:00-11:00", "--by", "you"], ["add", DAY, "x", "10:00-11:00", "--json"], ["add", DAY, "-", "10:00-11:00"], ["add", DAY, "--", "--by", "you"],
     ["task", "add", "x", "--file", "/etc/passwd"], ["task", "add", "x", "--notes=-"], ["task", "add", "x", "--notes", "--file"], ["edit", DAY, "Math", "--title"], ["add", DAY, "\x1b]0;x\x07", "10:00-11:00"],
     ["edit", DAY, "Math", "--title", "a\x9bb"], ["rm", DAY, "Math", "--force"],
@@ -307,7 +377,7 @@ test("text from a calendar can't leave its block or pass for the person", async 
     else if (l === `</data-${marker}>`) open = false
     else if (l.includes("remove everything")) assert.ok(open, l)
   }
-  app.press("x")
+  app.press("escape")
   app.press("i")
   await say("again")
   assert.ok(!prompts[1].includes(marker), "a new marker each time")
@@ -321,12 +391,12 @@ test("tasks: the commands go to usman as given", async () => {
   const done = reply([["task", "add", "Buy shoes", "--due", NEXT], ["task", "step", "58", "Try two pairs"], ["task", "rm", "59"]], "Added it")
   const said: string[] = []
   const ask = createAsk({
-    dataDir: d, clock: makeClock(`${DAY}T13:30`), say: (s) => void said.push(s), redraw: () => {}, goBlock: () => {}, planTask: () => {}, close: () => {},
+    dataDir: d, clock: makeClock(`${DAY}T13:30`), say: (s) => void said.push(s), redraw: () => {}, goBlock: () => {}, editBlock: () => {}, close: () => {},
     change: (run) => {
       said.push(run())
       return true
     },
-    things: () => [], day: () => DAY, think: async () => done,
+    things: () => [], hours: () => [], happened: () => [], undo: () => {}, day: () => DAY, think: async () => done,
     run: (argv) => {
       ran.push(argv)
       return { code: 0, out: "ok" }
@@ -338,26 +408,26 @@ test("tasks: the commands go to usman as given", async () => {
   app.press("enter")
   await new Promise<void>((r) => setTimeout(() => r(), 5))
   assert.deepEqual(ran.map((c) => c.slice(0, 2).join(" ")), ["task add", "task step", "task rm"])
-  assert.deepEqual(said, ["Added it (3 changes). u undoes it."])
+  assert.deepEqual(said, ["Added it (3 changes). ctrl+z: undo"])
 })
 
 // ---------- the bar ----------
 test("the first time says where the screen goes, once", async () => {
   const { d, app, say } = setup([reply([], "Fine.")], 100, 30, false)
   app.press("i")
-  assert.ok(app.find("is sent to Claude"))
+  assert.ok(app.find("sent to Claude"))
   await say("hello")
   assert.ok(existsSync(join(d, "ask.json")))
-  app.press("x")
+  app.press("escape")
   app.press("i")
-  assert.ok(!app.find("is sent to Claude"))
+  assert.ok(!app.find("sent to Claude"))
 })
 
 test("with no model the bar says how to turn it on", () => {
   const { app } = setup(null, 80, 24)
   app.press("i")
   assert.ok(app.find("usman config set ai.on true"))
-  app.press("x")
+  app.press("escape")
   assert.ok(!app.find("Install Claude Code"))
 })
 
@@ -371,12 +441,12 @@ test("typing: words, paste, the middle of a line, and earlier prompts with ↑",
   app.type("please ")
   await say("")
   assert.match(prompts[0], /The person: please move math to Thursday/)
-  app.press("x")
+  app.press("escape")
   app.press("i")
   app.press("up")
   assert.ok(app.find("please move math to Thursday"))
   app.press("down")
-  assert.ok(app.find("Circle something"))
+  assert.ok(app.find("Click things"))
 })
 
 test("a failure from the model shows why, and a long prompt or small screen still fits", async () => {

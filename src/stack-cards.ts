@@ -6,6 +6,7 @@ import { createImage, drawImage, freeImage, type Frame, type Image, type Rect, t
 import { hm } from "./model.ts"
 import { bayer, loadPpm, type Picture } from "./pixels.ts"
 import { big, bigWidth, clamp, drawFitted, drawSheet, type Fitted, fitPicture, flood, inkOf, line, makeSheet, mark, mix, overlap, type Sheet, smooth } from "./stack-dots.ts"
+import { drawIcon, iconOf } from "./icons.ts"
 import { type Layer, minutesOn, photosDir, type Stat, type Trace } from "./traces.ts"
 
 /** One card: a trace, or all of a block's songs together. */
@@ -34,7 +35,7 @@ interface Look {
 }
 const LOOKS = new Map<Layer, Look>([
   ["music", { name: "Music", paper: 0x21152a, ink: 0xe08fc4, soft: 0x91467f }],
-  ["workout", { name: "Workout", paper: 0x29141b, ink: 0xff6b78, soft: 0x8f1f3a }],
+  ["workout", { name: "Workout", paper: 0x10241a, ink: 0x6fdc97, soft: 0x2c7a4d }],
   ["health", { name: "Health", paper: 0x26171f, ink: 0xff9aa4, soft: 0x91404f }],
   ["sleep", { name: "Sleep", paper: 0x12143a, ink: 0x9aa5ff, soft: 0x4750b0 }],
   ["photo", { name: "Photo", paper: 0x1b1a29, ink: 0xc9ceff, soft: 0x5d5a80 }],
@@ -150,7 +151,7 @@ function figureOf(t: Trace, span: Span): string {
     return r ? `${r.mean} ${unitOf(t)}`.trim() : (t.stats[0]?.value ?? "")
   }
   if (t.layer === "sleep") return statOf(t, "asleep")?.value ?? lengthOf(msOf(t.start, t.end))
-  if (t.layer === "photo") return clock(minutesOn(span.day, t.start))
+  if (t.layer === "photo") return clock(t.block ? span.from : minutesOn(span.day, t.start))
   return lengthOf(msOf(t.start, t.end))
 }
 /** The wallet's cards, in the order they were given; songs share one, where the first of them was. */
@@ -281,6 +282,7 @@ export function drawCard(frame: Frame, v: CardView, wallet: Rect, pics: Pictures
   const bg = inkOf(paper)
   let x = at.x + 2
   if (v.key) x = text(frame, x, at.y, ` ${v.key} `, { fg: inkOf(paper), bg: inkOf(look.ink), bold: true }, clip)
+  x = drawIcon(frame, text(frame, x, at.y, " ", { bg }, clip), at.y, iconOf(card.traces[0]), look.ink, paper, clip)
   x = text(frame, x, at.y, ` ${look.name} `, { fg: inkOf(look.ink), bg, bold: true }, clip)
   const figure = ` ${card.figure} `
   const right = at.x + W - 2 - widthOf(figure)
@@ -333,6 +335,8 @@ function axis(p: Paper, y: number, from: number, to: number): void {
 }
 /** "12:08-12:20 · River loop". */
 function whenLine(t: Trace, span: Span): string {
+  // Put on the block by hand: it has the block's time, wherever that moved.
+  if (t.block) return clock(span.from)
   const a = clock(minutesOn(span.day, t.start))
   const b = clock(minutesOn(span.day, t.end))
   return [a === b ? a : `${a}-${b}`, t.detail].filter(Boolean).join("  ")

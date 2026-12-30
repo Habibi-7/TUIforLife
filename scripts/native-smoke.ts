@@ -2,7 +2,7 @@
 // npm run build) on two copies of the sample data, and fails unless both give the same output,
 // the same exit codes and the same files. The tests only run under Node; this is what checks
 // the binary people install. It also walks the dashboard through every key in both builds. Run: npm run build && npm run smoke [-- path/to/binary]
-import { spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -22,7 +22,7 @@ const session: string[][] = [
   ["check"],
   ["schema"],
   ["plan", "set", "2026-12-09", "--signal", "Smoke test", "--next", "Compare outputs"],
-  ["plan", "set", "2026-12-09", "--mode", "Play", "--reminder", ""],
+  ["plan", "set", "2026-12-09", "--reminder", ""],
   ["plan", "add", "2026-12-10", "--start", "09:00", "--end", "10:30", "--title", "Deep work", "--kind", "lever", "--lever", "Build", "--card", "33"],
   ["plan", "edit", "2026-12-10", "09:00", "--end", "11:00"],
   ["plan", "edit", "2026-12-09", "11:00", "--skip"],
@@ -50,14 +50,36 @@ const session: string[][] = [
 // Block ids are random; everything else must match exactly.
 const normalize = (s: string) => s.replace(/\bb_[a-z0-9]+\b/g, "b_ID").replace(/\/[^\s"]*usman-smoke-[^/\s"]+/g, "<data>")
 
-function runAll(command: string[], label: string) {
+interface Ran {
+  status: number | null
+  stdout: string
+  stderr: string
+  error: string
+}
+/** Runs a program without waiting in line: both builds, and both screen sizes, go at the same time. */
+function start(command: string, args: string[], timeout: number, env: Record<string, string | undefined> = process.env): Promise<Ran> {
+  return new Promise((done) => {
+    const p = spawn(command, args, { cwd: root, env, timeout, stdio: ["ignore", "pipe", "pipe"] })
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    p.stdout?.on("data", (b: Buffer) => out.push(b))
+    p.stderr?.on("data", (b: Buffer) => err.push(b))
+    const end = (status: number | null, error: string) => done({ status, stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString(), error })
+    p.on("error", (e) => end(null, String(e)))
+    p.on("close", (code, signal) => end(code, signal ? `stopped by ${signal}` : ""))
+  })
+}
+
+async function runAll(command: string[], label: string) {
   const data = mkdtempSync(join(tmpdir(), `usman-smoke-${label}-`))
   cpSync(join(root, "examples", "data"), data, { recursive: true })
   const env = { PATH: process.env.PATH, HOME: data, USMAN_DATA: data, NOW: "2026-12-09T13:30", TZ: "America/New_York" }
-  const results = session.map((args) => {
-    const r = spawnSync(command[0], [...command.slice(1), ...args, "--json"], { env, encoding: "utf8", timeout: 30000 })
-    return { args, code: r.status, out: normalize(r.stdout ?? ""), err: r.error ? String(r.error) : "" }
-  })
+  const results: { args: string[]; code: number | null; out: string; err: string }[] = []
+  // One after another: each command reads what the ones before it wrote.
+  for (const args of session) {
+    const r = await start(command[0], [...command.slice(1), ...args, "--json"], 30000, env)
+    results.push({ args, code: r.status, out: normalize(r.stdout), err: r.error })
+  }
   const files = Object.fromEntries(
     readdirSync(data)
       .filter((f) => f.endsWith(".json"))
@@ -67,8 +89,19 @@ function runAll(command: string[], label: string) {
   return { results, files }
 }
 
-const node = runAll([process.execPath, join(root, "app.ts")], "node")
-const native = runAll([binary], "native")
+const built = mkdtempSync(join(tmpdir(), "usman-walk-build-"))
+const SIZES = ["140x45", "100x30"]
+const walkAll = async (command: string, args: string[]): Promise<Ran> => {
+  const parts = await Promise.all(SIZES.map((size) => start(command, [...args, size], 120000)))
+  const bad = parts.find((p) => p.status !== 0)
+  return { status: bad ? (bad.status ?? 1) : 0, stdout: parts.map((p) => p.stdout).join(""), stderr: parts.map((p) => p.stderr || p.error).join(""), error: "" }
+}
+const [node, native, a, { make, b }] = await Promise.all([
+  runAll([process.execPath, join(root, "app.ts")], "node"),
+  runAll([binary], "native"),
+  walkAll(process.execPath, [join(root, "scripts", "walk.ts")]),
+  start(join(root, "node_modules", ".bin", "scriptc"), ["build", join(root, "scripts", "walk.ts"), "-o", join(built, "walk")], 600000).then(async (make) => ({ make, b: make.status === 0 ? await walkAll(join(built, "walk"), []) : make })),
+])
 
 const problems: string[] = []
 node.results.forEach((n, i) => {
@@ -83,14 +116,9 @@ for (const f of new Set([...Object.keys(node.files), ...Object.keys(native.files
 }
 
 // The dashboard: every key and form (scripts/walk.ts), compiled and under Node, screen by screen.
-const built = mkdtempSync(join(tmpdir(), "usman-walk-build-"))
-const make = spawnSync(join(root, "node_modules", ".bin", "scriptc"), ["build", join(root, "scripts", "walk.ts"), "-o", join(built, "walk")], { cwd: root, encoding: "utf8", timeout: 600000 })
 let screens = 0
 if (make.status !== 0) problems.push(`scripts/walk.ts didn't compile: ${(make.stderr + make.stdout).slice(-600)}`)
 else {
-  const walk = (command: string, args: string[]) => spawnSync(command, args, { cwd: root, encoding: "utf8", timeout: 120000, maxBuffer: 64 << 20 })
-  const a = walk(process.execPath, [join(root, "scripts", "walk.ts")])
-  const b = walk(join(built, "walk"), [])
   if (a.status !== 0) problems.push(`the dashboard walk failed under Node: ${a.stderr.slice(-600)}`)
   if (b.status !== 0) problems.push(`the dashboard crashed in the native build: ${b.stderr.slice(0, 600)}`)
   const [as, bs] = [a.stdout.split("----- "), b.stdout.split("----- ")]

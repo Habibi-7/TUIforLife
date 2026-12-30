@@ -14,7 +14,7 @@ export function around(all: Rect[]): Rect {
 
 /**
  * Where a box of `columns` by `rows` goes: always on the screen, off everything in `keep` as long
- * as there's any room for that, off the loop when it can be, and as near to it as it gets.
+ * as there's any room for that, off what it's about when it can be, and as near to it as it gets.
  */
 export function place(screen: Rect, columns: number, rows: number, keep: Rect[], loop: Rect): Rect {
   let best: Rect = { x: 0, y: 0, columns, rows }
@@ -52,6 +52,8 @@ export function suggestions(picked: Thing[], over: boolean, empty: boolean): str
   if (kind === "block") return over ? ["I did this", "this didn't happen", "do this tomorrow instead"] : ["push this to tomorrow", "break this into steps", "give this 30 more minutes"]
   if (kind === "task") return ["find time for this tomorrow", "break this into steps", "mark this done"]
   if (kind === "day") return empty ? ["plan this around my classes", "plan my open tasks here"] : ["make this day lighter", "why is this day so full?"]
+  if (kind === "time") return over ? ["what happened here?", "write down what my computer saw here"] : ["what fits here?", "take a break here"]
+  if (kind === "did") return ["what was this for?", "this was for what I had planned then"]
   if (kind === "habit") return ["find a time for this every day this week", "how is this going?"]
   return ["what does this mean?", "what should I do about it?"]
 }
