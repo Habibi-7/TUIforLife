@@ -13,10 +13,11 @@ import { runCli } from "./src/cli.ts"
 import { applyConfig, type Config, defaultConfig, readConfig } from "./src/config.ts"
 import { followPlaying } from "./src/connect-music.ts"
 import { readKeys } from "./src/connect-web.ts"
-import { makeClock } from "./src/model.ts"
+import { addDays, makeClock } from "./src/model.ts"
 import { fetchEvents, fetchEventsSync, openUrl, pickPictures } from "./src/sources.ts"
 import { findDataDir } from "./src/store.ts"
 import { createThinker } from "./src/think.ts"
+import { createWebThinker, labelOf } from "./src/think-web.ts"
 import { addTraces } from "./src/traces.ts"
 import { createUsman } from "./src/view.ts"
 
@@ -67,8 +68,39 @@ if (args.length) {
   process.exit(code)
 }
 
+// What the Mac's Music and Spotify apps play, asked every 20 seconds, only when turned on.
+const music = config.playing && process.platform === "darwin" ? followPlaying((t) => {
+  try {
+    addTraces(dataDir, [t])
+  } catch {
+    // A broken traces file is shown where the layers are; a song isn't worth stopping for.
+  }
+}) : null
+// Garmin, Google Health and Last.fm: brought in now, every 15 minutes and on r, by a second usman, so a slow
+// answer never holds up the screen. The day's file is read again when it changes.
+let syncing: Promise<string> | null = null
+/** Today and yesterday, or the one day given. Answers with what went wrong, or "". */
+const bringIn = (day: string): Promise<string> => {
+  const keys = readKeys(dataDir)
+  if (process.env.NOW || configError || (!keys.garmin && !(keys.google && keys.google.refresh) && !config.lastfm)) return Promise.resolve("")
+  // One at a time: another day waits for the round that's running, the same days share it.
+  if (syncing) return day ? syncing.then((): Promise<string> => bringIn(day)) : syncing
+  const self = /\.[jt]s$/.test(process.argv[1] || "") ? [process.argv[1]] : []
+  const asked = new Promise<string>((resolve) => {
+    execFile(process.execPath, self.concat(["sync-layers"], day ? [day] : []), { encoding: "utf8", timeout: 5 * 60000, maxBuffer: 1024 * 1024, env: { ...process.env, USMAN_DATA: dataDir } }, (err, stdout, stderr) => {
+      syncing = null
+      // The first line is what came in; a service that failed has its own line after it.
+      const wrong = err ? stderr.trim() || "the connectors didn't answer" : stdout.trim().split("\n").slice(1).join("; ")
+      resolve(wrong.replace(/^usman: /, "").replace(/\n/g, "; "))
+    })
+  })
+  syncing = asked
+  return asked
+}
 // The art ships in assets/ beside the app or the binary.
 const assetsDir = [dirname(process.argv[1] || ""), dirname(process.execPath)].map((d) => join(d, "assets")).find((d) => existsSync(d))
+// Asking goes to the service they gave a key for, or else through their own claude command.
+const aiKey = readKeys(dataDir).ai
 const usman = createUsman({
   dataDir,
   assetsDir,
@@ -77,7 +109,12 @@ const usman = createUsman({
   configError,
   fetchEvents: (ymd) => fetchEvents(config, ymd),
   fetchAw,
-  think: config.ai.on ? createThinker({ bin: config.ai.bin ?? "claude", model: config.ai.model }) : null,
+  syncAll: (ymd: string): Promise<string> => {
+    if (music) void music.poll()
+    return bringIn(ymd < addDays(clock().ymd, -1) ? ymd : "")
+  },
+  think: !config.ai.on ? null : aiKey ? createWebThinker(aiKey) : createThinker({ bin: config.ai.bin ?? "claude", model: config.ai.model }),
+  asks: aiKey ? `${labelOf(aiKey)} with your key` : undefined,
   open: openUrl,
   pickPictures: process.platform === "darwin" ? pickPictures : undefined,
   writeCache: true,
@@ -90,33 +127,14 @@ const tick = setInterval(() => {
   usman.tick()
   app.redraw()
 }, 1000)
-// What the Mac's Music and Spotify apps play, asked every 20 seconds, only when turned on.
-const music = config.playing && process.platform === "darwin" ? followPlaying((t) => {
-  try {
-    addTraces(dataDir, [t])
-  } catch {
-    // A broken traces file is shown where the layers are; a song isn't worth stopping for.
-  }
-}) : null
 if (music) void music.poll()
 const listen = setInterval(() => {
   if (music) void music.poll()
 }, 20000)
-// Garmin, Google Health and Last.fm: brought in now and every 15 minutes, by a second usman, so a slow
-// answer never holds up the screen. The day's file is read again when it changes.
-let syncing = false
-const bringIn = (): void => {
-  const keys = readKeys(dataDir)
-  if (syncing || process.env.NOW || configError || (!keys.garmin && !(keys.google && keys.google.refresh) && !config.lastfm)) return
-  syncing = true
-  const self = /\.[jt]s$/.test(process.argv[1] || "") ? [process.argv[1]] : []
-  execFile(process.execPath, self.concat(["sync-layers"]), { encoding: "utf8", timeout: 5 * 60000, maxBuffer: 1024 * 1024, env: { ...process.env, USMAN_DATA: dataDir } }, () => {
-    // What went wrong shows with usman sync-layers; the next round tries again.
-    syncing = false
-  })
-}
-bringIn()
-const bring = setInterval(bringIn, 15 * 60000)
+void bringIn("")
+const bring = setInterval(() => {
+  void bringIn("")
+}, 15 * 60000)
 usman.start(
   () => app.redraw(),
   () => {

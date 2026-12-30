@@ -257,6 +257,8 @@ export function sortRows(rows: Row[]): Row[] {
 }
 
 const CARD_IN_TITLE = /\s*\((?:fizzy\s+)?card\s+#?(\d+)\)/i
+/** Words without their "(card N)": the number is for the link, not for reading. */
+export const withoutCard = (s: string): string => s.replace(CARD_IN_TITLE, "").trim()
 
 /**
  * Calendar events that start on a given day, as timeline rows. Each calendar's setup in the

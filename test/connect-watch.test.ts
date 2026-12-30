@@ -41,6 +41,41 @@ const service = (seen: string[], reply: (url: string, input: string) => { status
 }
 afterEach(() => setRunner(null))
 
+// ---------- a key for the AI ----------
+test("ai: a key is tried, kept private, and only ever goes to its own service", () => {
+  const d = fresh()
+  const seen: string[] = []
+  const secret = "made-up-ai-key"
+  const has = { hasCommand: (c: string) => c === "curl" }
+  const kept = (): string => readFileSync(join(d, "connections.json"), "utf8")
+  const line = (): { on: boolean; note: string } => run(d, ["connect"], has).json.connectors.find((c: { name: string }) => c.name === "ai")
+  setRunner(service(seen, (_url, input) => (input.includes(`Bearer ${secret}`) ? { body: { choices: [{ finish_reason: "stop", message: { content: "{}" } }] } } : { status: 401, body: { error: "made-up-wrong" } })))
+  const wrong = run(d, ["connect", "ai", "openai", "--key", "made-up-wrong"])
+  assert.notEqual(wrong.code, 0)
+  assert.ok(!(wrong.out + wrong.err).includes("made-up-wrong"))
+  assert.ok(!existsSync(join(d, "connections.json")), "a wrong key isn't kept")
+  const right = run(d, ["connect", "ai", "openai", "--key", "-"], { ...has, stdin: () => `${secret}\n` })
+  assert.equal(right.code, 0)
+  assert.deepEqual(line(), { name: "ai", on: true, last: null, note: "asks OpenAI (gpt-6-luna)" })
+  for (const l of [["connect"], ["connect", "ai"], ["config"], ["doctor"]]) assert.ok(!run(d, l, has).out.includes(secret), l.join(" "))
+  // The model changes with the key that's there; another address needs its own.
+  assert.equal(run(d, ["connect", "ai", "openai", "--model", "bigger"]).code, 0)
+  assert.equal(line().note, "asks OpenAI (bigger)")
+  const asked = seen.length
+  assert.equal(run(d, ["connect", "ai", "https://llm.example.com/v1", "--model", "m"]).code, 2)
+  assert.equal(run(d, ["connect", "ai", "http://llm.example.com/v1", "--model", "m", "--key", secret]).code, 2, "never in the clear")
+  assert.equal(run(d, ["connect", "ai", "openrouter", "--key", secret]).code, 2, "needs a model")
+  assert.equal(seen.length, asked, "nothing was sent")
+  assert.equal(run(d, ["connect", "ai", "https://llm.example.com/v1/", "--model", "m", "--key", secret]).code, 0)
+  assert.equal(seen[seen.length - 1], "https://llm.example.com/v1/chat/completions")
+  assert.equal(run(d, ["connect", "ai", "off"]).code, 0)
+  assert.equal(line().on, false)
+  assert.ok(kept().includes(secret))
+  assert.equal(run(d, ["connect", "ai", "claude"]).code, 0)
+  assert.ok(!kept().includes(secret))
+  assert.equal(line().note.startsWith("claude not found"), true)
+})
+
 // ---------- Garmin ----------
 // 09:06 to 09:36 in the test's zone, heart rate every two minutes from 23:00 the evening before.
 const garmin = (url: string, input: string): { status?: number; body: unknown } => {

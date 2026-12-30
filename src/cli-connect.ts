@@ -11,10 +11,11 @@ import { garminPass, readGarmin } from "./connect-garmin.ts"
 import { awaitCode, finishSignIn, freshGoogle, googleApp, readGoogle, startSignIn } from "./connect-google.ts"
 import { fetchPlays, unheard } from "./connect-music.ts"
 import { addPhoto, droppedPaths, findPhotos, removePhoto } from "./connect-photo.ts"
-import { type GoogleKeys, readKeys, saveGarmin, saveGoogle } from "./connect-web.ts"
+import { type AiKey, type GoogleKeys, readKeys, saveAi, saveGarmin, saveGoogle } from "./connect-web.ts"
 import { readWorkoutFile } from "./connect-workout.ts"
 import { addDays, hm, type Wall } from "./model.ts"
 import { DataError, isDate } from "./store.ts"
+import { addressOf, labelOf, SERVICES, tryKey } from "./think-web.ts"
 import { addTraces, minutesOn, readTraces, type Trace } from "./traces.ts"
 
 /** What runs other programs; tests put a stand-in here. */
@@ -36,15 +37,21 @@ interface Line {
   last: string | null
   note: string
 }
+/** Whether asking works, and through what: a key when there is one, or else the claude command. Never the key itself. */
+export function aiState(c: Config, key: AiKey | null, can: (cmd: string) => boolean): { on: boolean; note: string } {
+  if (!c.ai.on) return { on: false, note: "usman connect ai on" }
+  if (key) return can("curl") ? { on: true, note: `asks ${labelOf(key)} (${key.model})` } : { on: false, note: "needs curl, which wasn't found" }
+  const claude = c.ai.bin ?? "claude"
+  return can(claude) ? { on: true, note: `asks through ${claude}` } : { on: false, note: `${claude} not found (optional): install it, or use a key: usman connect ai SERVICE --key -` }
+}
 /** Every connector: on or off, and how to turn it on. */
 export function connectors(dir: string, c: Config, can: (cmd: string) => boolean): Line[] {
   const last = readMarks(dir)
   const when = (name: string): string | null => last[name] ?? null
   const cals = configSources(c).length
   const photos = findPhotos(dir).length
-  const claude = c.ai.bin ?? "claude"
-  const hasAi = can(claude)
   const keys = readKeys(dir)
+  const ai = aiState(c, keys.ai, can)
   const signedIn = keys.google !== null && keys.google.refresh !== ""
   const aw = can("aw-qt") || can("/Applications/ActivityWatch.app")
   return [
@@ -57,7 +64,7 @@ export function connectors(dir: string, c: Config, can: (cmd: string) => boolean
     { name: "lastfm", on: c.lastfm !== undefined, last: when("lastfm"), note: c.lastfm ? "usman sync-layers brings in a day's songs" : "usman connect lastfm USER --key -" },
     { name: "playing", on: c.playing, last: null, note: c.playing ? "songs from YouTube, Spotify and Music on this Mac, while the dashboard is open" : "usman connect playing on" },
     { name: "photos", on: photos > 0, last: when("photos"), note: photos ? plural(photos, "photo") : "usman photo add FILE" },
-    { name: "ai", on: c.ai.on && hasAi, last: null, note: !c.ai.on ? "usman connect ai on" : hasAi ? `asks through ${claude}` : `${claude} not found: install it, or usman config set ai.bin PATH` },
+    { name: "ai", on: ai.on, last: null, note: ai.note },
   ]
 }
 const LABELS: Record<string, string> = { calendars: "Calendars", activitywatch: "ActivityWatch", garmin: "Garmin", google: "Google Health", health: "Apple Health", workouts: "Workout files", lastfm: "Last.fm", playing: "Now playing", photos: "Photos", ai: "AI" }
@@ -68,7 +75,7 @@ function listing(io: Io): { data: Record<string, unknown>; text: string } {
 }
 
 const NAMES: Record<string, string> = { workout: "workouts", calendar: "calendars", photo: "photos", "last.fm": "lastfm", aw: "activitywatch", fitbit: "google", "apple-health": "health" }
-const USAGE = "usman connect [garmin --key KEY|- | google FILE|login | lastfm USER --key KEY|- | playing on|off | ai on|off | NAME off]"
+const USAGE = "usman connect [garmin --key KEY|- | google FILE|login | lastfm USER --key KEY|- | playing on|off | ai on|off|claude | ai SERVICE|URL [--model NAME] --key KEY|- | NAME off]"
 /** Turns a connector on or off, or lists them. */
 function connect(a: Args, io: Io): { data: Record<string, unknown>; text: string } {
   if (!a.pos.length) return listing(io)
@@ -111,14 +118,10 @@ function connect(a: Args, io: Io): { data: Record<string, unknown>; text: string
     }
     if (to !== undefined) return done(signInToGoogle(io, to))
   }
-  if (name === "playing" || name === "ai") {
+  if (name === "ai" && to !== undefined) return done(connectAi(a, io, c, to))
+  if (name === "playing") {
     if (to !== "on" && to !== "off") throw new UsageError(`usage: usman connect ${name} on|off`)
     const on = to === "on"
-    if (name === "ai") {
-      const ai: Ai = { on, bin: c.ai.bin, model: c.ai.model }
-      writeConfig(io.dataDir, configOf(c, { ai }))
-      return done(`Asking the AI is ${to}. Restart the dashboard to see it.`)
-    }
     if (on && platform() !== "darwin") throw new UsageError("now playing asks macOS, so it only works on a Mac")
     writeConfig(io.dataDir, configOf(c, { playing: on }))
     return done(on ? "Now playing is on. Restart the dashboard: while it's open, songs you play on this Mac are noted when they end." : "Now playing is off. Songs already saved stay.")
@@ -127,12 +130,49 @@ function connect(a: Args, io: Io): { data: Record<string, unknown>; text: string
   if (name === "calendars") throw new UsageError(to === "off" ? "calendars go one by one: usman calendar rm NAME" : "add one: usman calendar add NAME --ics URL")
   if (name === "activitywatch") throw new UsageError(to === "off" ? "quit ActivityWatch: usman only reads it while it runs" : "install and open ActivityWatch: usman finds it by itself")
   if (to === undefined) {
-    const l = connectors(io.dataDir, c, () => false).find((x) => x.name === name)
+    const l = connectors(io.dataDir, c, (cmd) => (io.hasCommand ? io.hasCommand(cmd) : false)).find((x) => x.name === name)
     return { data: { connector: l ?? null }, text: `${LABELS[name]} is ${l?.on ? "on" : "off"}${l?.last ? `, last ${l.last}` : ""}. ${l?.note ?? ""}` }
   }
   if (name === "photos") throw new UsageError("photos only come in when you add one. Take one out: usman photo rm NAME")
   mark(io.dataDir, name, "")
   return done(`${LABELS[name]} is off. It only ever ran when you imported something; what's already saved stays.`)
+}
+
+/** What asking uses: on, off, "claude" for the command, or a service with a key. Answers with what's true now. */
+function connectAi(a: Args, io: Io, c: Config, typed: string): string {
+  const to = typed.toLowerCase()
+  const turn = (on: boolean): void => {
+    const ai: Ai = { on, bin: c.ai.bin, model: c.ai.model }
+    writeConfig(io.dataDir, configOf(c, { ai }))
+  }
+  if (to === "on" || to === "off") {
+    turn(to === "on")
+    return `Asking the AI is ${to}.${to === "off" && readKeys(io.dataDir).ai ? " Its key is kept; usman connect ai claude deletes it." : ""} Restart the dashboard to see it.`
+  }
+  if (to === "claude") {
+    saveAi(io.dataDir, null)
+    turn(true)
+    return `Asking goes through your ${c.ai.bin ?? "claude"} command, and no key is kept here. Restart the dashboard to see it.`
+  }
+  const known = SERVICES[to]
+  const url = known ? known.url : addressOf(typed)
+  if (!url) throw new UsageError(`usage: usman connect ai SERVICE|URL [--model NAME] --key -   (SERVICE: ${Object.keys(SERVICES).join(", ")}; URL: any service that answers like OpenAI, over https, or http://localhost; - reads the key from standard input, so it stays out of shell history)`)
+  // The key they gave this service before is enough to change its model. It never goes to another address.
+  const was = readKeys(io.dataDir).ai
+  const same = was !== null && was.url === url ? was : null
+  const local = url.startsWith("http://")
+  const key = flag(a, "key")
+  if (key === undefined && !same && !local) throw new UsageError(`usman connect ai ${typed} needs its key: add --key -${known ? `   (make one at ${known.keys})` : ""}`)
+  const secret = key === undefined ? (same ? same.key : "") : (key === "-" ? io.stdin() : key).trim()
+  if (!(local && secret === "") && !/^[\x21-\x7e]{8,4096}$/.test(secret)) throw new DataError("ai.key", "must be the key as the service shows it, one word")
+  const model = (flag(a, "model") ?? (same ? same.model : known ? known.model : "")).trim()
+  if (!/^[\w.:/@~-]{1,200}$/.test(model)) throw new UsageError(`name the model it should use: --model NAME${to === "openrouter" ? "   (names are at https://openrouter.ai/models)" : ""}`)
+  const ai: AiKey = { service: known ? to : "other", url, model, key: secret }
+  // Tried right away, so a wrong key or model says so now and isn't saved.
+  tryKey(ai, run)
+  saveAi(io.dataDir, ai)
+  turn(true)
+  return `Asking goes to ${labelOf(ai)} (${model}).${secret ? " Each question is charged to that key." : ""} Restart the dashboard to see it.`
 }
 
 /** Signs in to Google in the browser and keeps the sign-in. `to` is "login", or the file with the person's own Google app. */

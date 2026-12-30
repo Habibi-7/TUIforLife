@@ -36,6 +36,8 @@ export interface AskHost extends Host {
   run: (argv: string[]) => { code: number; out: string }
   /** Null when no model is set up. */
   think: Think | null
+  /** Where the questions go, in words that end "are sent to …". Left out, it's the claude command. */
+  asks?: string
 }
 export interface Ask {
   open: () => void
@@ -51,10 +53,12 @@ const CHIP_BG: Color = "#2c3070"
 /** What changed, fading back into the page. */
 const GLOW: Color[] = ["#1b1c3d", "#2c3070", "#4750b0"]
 const HINT = "Click things or drag over hours, then type"
-const TOLD = "The days shown, with what your computer saw you do, are sent to Claude through your claude command."
+/** Where questions go unless the host says otherwise. */
+const CLAUDE = "Claude through your claude command"
+const toldOf = (to: string): string => `The days shown, with what your computer saw you do, are sent to ${to}.`
 /** Goes up when more is sent than people were told, so they're told again. */
 const TOLD_VERSION = 2
-const SETUP = ["Asking isn't set up yet.", "1  Install Claude Code, run claude once and sign in", "2  usman config set ai.on true", "3  Open usman again"]
+const SETUP = ["Asking isn't set up yet. Do one of these, then open usman again.", "With Claude Code: install it, run claude once and sign in", "With a key: usman connect ai openai --key -", "  (or anthropic, gemini, openrouter, or a web address)", "If you turned it off: usman connect ai on"]
 const MOST_ROWS = 4
 const MOST_ANSWER = 8
 /** How often an answer may read more before it has to act. */
@@ -76,10 +80,12 @@ interface Chip {
 }
 
 const rectOf = (t: Thing): Rect => ({ x: t.x, y: t.y, columns: t.columns, rows: t.rows })
-/** Whether they've been told what's sent, as it is now. */
-function knows(dir: string): boolean {
+/** Whether they've been told what's sent, as it is now, and where to. */
+function knows(dir: string, to: string): boolean {
   try {
-    return Number((JSON.parse(readFileSync(askPath(dir), "utf8")) as Record<string, unknown>).version) >= TOLD_VERSION
+    const j = JSON.parse(readFileSync(askPath(dir), "utf8")) as Record<string, unknown>
+    // Before keys, it could only be claude.
+    return Number(j.version) >= TOLD_VERSION && (typeof j.to === "string" ? j.to : CLAUDE) === to
   } catch {
     return false
   }
@@ -87,6 +93,7 @@ function knows(dir: string): boolean {
 const askPath = (dir: string): string => join(dir, "ask.json")
 
 export function createAsk(host: AskHost): Ask {
+  const asks = host.asks ?? CLAUDE
   // typing: the bar takes text. busy: the model has it. told: how to set asking up.
   let mode: "closed" | "typing" | "busy" | "told" = "closed"
   let picked: Picked[] = []
@@ -238,7 +245,7 @@ export function createAsk(host: AskHost): Ask {
     turns = []
     put("")
     history.reset()
-    firstTime = !existsSync(askPath(host.dataDir)) || !knows(host.dataDir)
+    firstTime = !existsSync(askPath(host.dataDir)) || !knows(host.dataDir, asks)
     // It opens where it belongs, not from where it last was.
     homeKey = ""
     grow.set(1)
@@ -257,7 +264,7 @@ export function createAsk(host: AskHost): Ask {
     if (firstTime) {
       // They've seen where it goes, and sent it. Not being able to remember that only means saying it again.
       try {
-        writeSecure(askPath(host.dataDir), JSON.stringify({ told: new Date().toISOString(), version: TOLD_VERSION }) + "\n")
+        writeSecure(askPath(host.dataDir), JSON.stringify({ told: new Date().toISOString(), version: TOLD_VERSION, to: asks }) + "\n")
       } catch {
         // Shown again next time.
       }
@@ -327,7 +334,7 @@ export function createAsk(host: AskHost): Ask {
     think()
   }
   function hear(a: Answer | null): void {
-    if (!a) return again("(not the JSON that was asked for)", "Claude's answer couldn't be read.")
+    if (!a) return again("(not the JSON that was asked for)", "The answer couldn't be read.")
     if (a.ask) {
       turns.push({ who: "you", text: a.ask })
       answer(a.ask)
@@ -349,7 +356,7 @@ export function createAsk(host: AskHost): Ask {
       return again(said, why)
     }
     if (kinds.some((k) => k.reads)) {
-      if (looks++ >= LOOKS) return fail("Claude kept looking things up and never answered. Try asking for less at once.")
+      if (looks++ >= LOOKS) return fail("It kept looking things up and never answered. Try asking for less at once.")
       const out = a.commands.filter((_c, i) => kinds[i].reads).map((c) => `usman ${c.join(" ")}\n${host.run(c).out}`)
       turns.push({ who: "you", text: said }, { who: "usman", text: `${out.join("\n")}${kinds.every((k) => k.reads) ? "" : "\nOnly the reading was done. Now give the changes."}` })
       think()
@@ -423,7 +430,7 @@ export function createAsk(host: AskHost): Ask {
     const chipRows = c.length ? c[c.length - 1].row + 1 : 0
     if (mode === "told") return lines.length + 1
     if (mode === "busy") return chipRows + 2
-    return chipRows + (firstTime ? wrap(TOLD, room).length : 0) + (reply ? Math.min(MOST_ANSWER, wrap(reply, room).length) + 1 : 0) + Math.min(MOST_ROWS, wrapTextRows(value, room - 1).length) + (error ? Math.min(3, wrap(error, room).length) : 0) + (offering() ? offers.length : 0)
+    return chipRows + (firstTime ? wrap(toldOf(asks), room).length : 0) + (reply ? Math.min(MOST_ANSWER, wrap(reply, room).length) + 1 : 0) + Math.min(MOST_ROWS, wrapTextRows(value, room - 1).length) + (error ? Math.min(3, wrap(error, room).length) : 0) + (offering() ? offers.length : 0)
   }
   /** Where the bar belongs now, sending it there when that changed. */
   function settle(frame: Frame): Rect {
@@ -491,7 +498,7 @@ export function createAsk(host: AskHost): Ask {
       row("esc closes", TXT.faint)
       return
     }
-    if (firstTime) for (const l of wrap(TOLD, r.columns)) row(l, "#e0b060")
+    if (firstTime) for (const l of wrap(toldOf(asks), r.columns)) row(l, "#e0b060")
     if (reply && mode === "typing") {
       const all = wrap(reply, r.columns)
       all.slice(0, MOST_ANSWER).forEach((l, i) => row(i === MOST_ANSWER - 1 && all.length > MOST_ANSWER ? `${truncate(l, r.columns - 1)}…` : l, LAV))

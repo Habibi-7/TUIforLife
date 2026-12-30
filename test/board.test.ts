@@ -13,6 +13,7 @@ import { makeClock, type Row, toMin, type Wall } from "../src/model.ts"
 import { checkRow, readPlan } from "../src/store.ts"
 import { type Column, readTasks, type Task, taskOf, writeTasks } from "../src/tasks.ts"
 import { addTask, inColumn } from "../src/tasks-edit.ts"
+import { namePixels } from "../src/names.ts"
 import { createUsman } from "../src/view.ts"
 
 const DAY = "2026-12-09"
@@ -180,7 +181,7 @@ test("a click picks, a second opens; + adds there; the wheel scrolls one column"
   app.click(p.x, p.y)
   assert.equal(app.find("Write a comment"), null)
   app.click(p.x, p.y)
-  at("#51")
+  assert.equal(app.find("#51"), null, "a task's number is for the CLI")
   at("Write a comment")
   app.press("escape")
   at("more")
@@ -424,7 +425,7 @@ test("the side panel lists what's in progress and for today, and what's on the b
   const { app, press, at, usman } = setup()
   press("v", "T")
   at("TASKS")
-  at("33 ★ Library Job")
+  at("★ Library Job")
   press("v", "i")
   assert.equal(usman.state.page, "tasks")
   assert.ok(app.screen().length)
@@ -485,4 +486,50 @@ test("Space opens the picked card's menu, and never changes anything by itself",
   assert.equal(file(), before)
   press("d")
   assert.equal(column("done")[0], 33)
+})
+
+test("no task shows its number: it's for the CLI", () => {
+  const { app, press, d } = setup()
+  const numbers = readTasks(d).tasks.map((t) => `${t.n}`)
+  const shown = () => app.screen().join("\n").split(/\s+/).filter((w) => numbers.includes(w.replace("#", "")) && w.length > 1)
+  assert.deepEqual(shown(), [])
+  press("enter")
+  assert.deepEqual(shown(), [])
+})
+
+test("a folded column's name lies on its side where the terminal shows pictures", () => {
+  const { d } = setup()
+  const usman = createUsman({ dataDir: d, clock: makeClock(`${DAY}T13:30`), config: TEST_CONFIG, ...quiet, open: async () => {} })
+  const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys, mouse: true, graphics: true })
+  app.press("v")
+  assert.match(app.graphics(), /a=t,f=32/)
+  // On its side a name takes fewer rows than letters under each other, and it's whole.
+  const p = namePixels("NOT NOW", "#5d5a80", { width: 16, height: 34 }, 7)
+  assert.ok(p.rows < 7, `${p.rows} rows`)
+  assert.equal(p.pixels.length, p.w * p.h * 4)
+  // Too little room cuts it instead of running over.
+  assert.equal(namePixels("IN PROGRESS", "#5d5a80", { width: 16, height: 34 }, 3).rows, 3)
+  app.click(3, 12)
+  assert.ok(app.find("NOT NOW  "), "a click still opens it")
+})
+
+test("a planned task is a lever, a habit or life: 1-3, Tab or a click, and the next time starts there", () => {
+  const { press, d, at, app } = setup()
+  press("left", "down", "down", "down", "p")
+  at("1 Lever")
+  const kind = () => must(must(readPlan(d, DAY), "the plan").rows.find((r) => r.card === 56), "the block").kind
+  press("2", "enter")
+  assert.equal(kind(), "habit")
+  press("u")
+  press("p", "2", "tab", "tab", "enter")
+  assert.equal(kind(), "lever", "Tab goes round")
+  press("u", "p")
+  const life = at("3 Life")
+  app.click(at("1 Lever").x, life.y)
+  app.click(at("2 Habit").x, life.y)
+  press("enter")
+  assert.equal(kind(), "habit")
+  // Planned again, it starts as what it was.
+  press("p", "enter")
+  assert.deepEqual(must(readPlan(d, DAY), "the plan").rows.filter((r) => r.card === 56).map((r) => r.kind), ["habit", "habit"])
 })

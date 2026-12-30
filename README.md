@@ -90,7 +90,7 @@ Press `?` in usman to see them all. A key means the same thing on every page.
 | `n` | New card. `Call the bank #Life ! fri` sets its project, star and due date. `Tab` goes through your projects, or finishes the one you began |
 | `d` | Done, or not done after all |
 | `*` | Star it: starred cards stay on top |
-| `p` | Plan it without leaving the board: it starts at your next free time. `←` `→` change the day, `↑` `↓` the time, `-` `=` the length, `Return` plans it, `Esc` closes |
+| `p` | Plan it without leaving the board: it starts at your next free time. `←` `→` change the day, `↑` `↓` the time, `-` `=` the length, `1` `2` `3` (or `Tab`) make it a lever, a habit or life, `Return` plans it, `Esc` closes |
 | `/` `f` | Find cards by any word in them; one project at a time |
 | `D` or `Delete` | Delete it (`u` brings it back) |
 
@@ -104,7 +104,7 @@ An open card has its notes, steps and comments. Just type to comment; `Tab` goes
 
 **What happened:** the column beside the plan, on the same hours. `✓` counted for a planned block, `+` is something else. A solid edge was written down, a dotted one was seen by your computer. `+2` means two shorter things in the same rows; point at it to read them.
 
-**Ask (`i`, or `Control+K` anywhere):** pick what it's about and type what should happen. Click a block, a task, a habit or a day; click again to let it go. Drag down the hours to pick exactly that time, in the past too: "I went for a walk here", "read here", "push these to tomorrow", "what was I doing at 3?". It happens, and the bar stays for what you say next, until `Esc`. `Ctrl+Z` in the bar, or `u` after it, undoes all of an answer. It uses your own `claude` command (Claude Code): your request, what you picked, the plan for that day and the next week, what happened that day, today and yesterday (with the windows your computer saw; private ones only by their label), and your open tasks are sent to Claude each time you ask. It can only change plans, what happened, habits and tasks. Turn it off with `usman connect ai off`.
+**Ask (`i`, or `Control+K` anywhere):** pick what it's about and type what should happen. Click a block, a task, a habit or a day; click again to let it go. Drag down the hours to pick exactly that time, in the past too: "I went for a walk here", "read here", "push these to tomorrow", "what was I doing at 3?". It happens, and the bar stays for what you say next, until `Esc`. `Ctrl+Z` in the bar, or `u` after it, undoes all of an answer. It uses your own `claude` command (Claude Code), or [a key](docs/connectors.md#ai) for Anthropic, OpenAI, Gemini, OpenRouter or any service that works like OpenAI's: your request, what you picked, the plan for that day and the next week, what happened that day, today and yesterday (with the windows your computer saw; private ones only by their label), and your open tasks are sent there each time you ask. It can only change plans, what happened, habits and tasks. Turn it off with `usman connect ai off`.
 
 **Changing a time:** `←` `→` pick the hour or the minutes, and `↑` `↓` change them. Or just type the new number. `n` means now.
 

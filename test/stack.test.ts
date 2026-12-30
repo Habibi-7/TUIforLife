@@ -143,13 +143,14 @@ test("up and down go to the block before and after, and so do the arrows by its 
   app.press("1")
   app.press("down")
   rest()
-  spot("5 of 17")
+  // 17 blocks, and the tennis recorded with nothing planned.
+  spot("6 of 18")
   spot("Move blocks between days")
   assert.equal(app.find("listened"), null, "the open card was the last block's")
   const at = spot("▴")
   app.click(at.x, at.y)
   rest()
-  spot("4 of 17")
+  spot("5 of 18")
 })
 
 test("a drag turns the planes and two clicks set them straight", () => {

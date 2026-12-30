@@ -354,9 +354,8 @@ export function createCard(host: CardHost): Card {
       wide = w
       if (field === "steps") step = Math.min(step, t.steps.length)
       const spot = (sx: number, y: number, columns: number, act: string): void => void hits.push({ x: sx, y, columns, act, i: 0, line: lineOf([]) })
-      // Across the top: its number, the star, and the way out.
-      let hx = text(frame, x, r.y, `#${t.n}`, S.secondary, r)
-      hx = text(frame, hx + 2, r.y, t.star ? "★ starred" : "☆ star", t.star ? S.red : S.faint, r)
+      // Across the top: the star, and the way out.
+      const hx = text(frame, x, r.y, t.star ? "★ starred" : "☆ star", t.star ? S.red : S.faint, r)
       spot(x, r.y, hx - x, "star")
       text(frame, r.x + r.columns - 7, r.y, "esc ×", S.faint, r)
       spot(r.x + r.columns - 8, r.y, 8, "close")

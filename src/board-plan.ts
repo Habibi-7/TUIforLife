@@ -2,7 +2,7 @@
 // there. The board opens it beside a card and saves what it's left on.
 import { type Color, type Frame, type Key, type Rect, text, truncate, widthOf } from "tui"
 import { addDays, dayName, hm, type Kind, type Row, shortDate, toMin, type Wall } from "./model.ts"
-import { BOX_BG, boxAt, LAV, NOWHERE, SEL_BG_DARK, SEL_MARK_DARK, TXT, within } from "./theme.ts"
+import { BOX_BG, boxAt, LAV, LEVER, NOWHERE, SEL_BG_DARK, SEL_MARK_DARK, TXT, within } from "./theme.ts"
 import { dueWord } from "./tasks-edit.ts"
 import { LAST } from "./week-move.ts"
 
@@ -15,7 +15,9 @@ const MORNING = 9 * 60
 const AHEAD = 14
 const WIDTH = 48
 /** Its rows inside the border: the same number whatever it says, so it never jumps. */
-const ROWS = 7
+const ROWS = 8
+/** What a planned task can be, with the key for each: the same 1, 2, 3 as in a block's menu. */
+const KINDS: { kind: Kind; label: string; ink: Color }[] = [{ kind: "lever", label: "Lever", ink: LEVER }, { kind: "habit", label: "Habit", ink: LAV }, { kind: "open", label: "Life", ink: TXT.primary }]
 
 const quarterUp = (min: number): number => Math.ceil(min / STEP) * STEP
 /** What takes time on a day: a skipped block isn't happening. */
@@ -96,6 +98,8 @@ export interface Picker {
 export function createPicker(host: PickerHost): Picker {
   let pick: Pick | null = null
   let box: Rect = NOWHERE
+  /** Where each kind was drawn, for the mouse. */
+  let kindsAt: Rect[] = []
 
   function toDay(p: Pick, by: number): void {
     const now = host.clock()
@@ -127,6 +131,7 @@ export function createPicker(host: PickerHost): Picker {
     draw: (frame: Frame, r: Rect, card: Rect): void => {
       const p = pick
       box = NOWHERE
+      kindsAt = []
       if (!p) return
       const columns = Math.min(WIDTH, r.columns)
       const rows = Math.min(ROWS + 2, r.rows)
@@ -159,6 +164,16 @@ export function createPicker(host: PickerHost): Picker {
         if (over) text(frame, x1 + 2, at.y + 4, truncate(over, Math.max(0, at.columns - widthOf(slot) - 2)), { fg: "#e0b060", bg: SEL_BG_DARK })
       }
       line(5, near.after ? blockLine(near.after) : "  nothing after", near.after ? TXT.secondary : TXT.faint)
+      if (at.rows <= 7) return
+      let kx = at.x + 1
+      kindsAt = KINDS.map((k, i): Rect => {
+        const on = k.kind === p.kind
+        const label = ` ${i + 1} ${k.label} `
+        const spot: Rect = { x: kx, y: at.y + 7, columns: label.length, rows: 1 }
+        text(frame, kx, at.y + 7, label, on ? { fg: k.ink, bg: SEL_BG_DARK, bold: true } : { fg: TXT.secondary, bg: BOX_BG })
+        kx += label.length + 1
+        return spot
+      })
     },
     keys: (key: Key): boolean => {
       const p = pick
@@ -166,7 +181,9 @@ export function createPicker(host: PickerHost): Picker {
       const m = key.mouse
       if (m) {
         if (m.action !== "press") return false
-        if (!within(box, m.x, m.y)) pick = null
+        const on = kindsAt.findIndex((k) => within(k, m.x, m.y))
+        if (on >= 0) p.kind = KINDS[on].kind
+        else if (!within(box, m.x, m.y)) pick = null
         return true
       }
       const ch = key.name === "char" && !key.ctrl && !key.alt ? key.text : ""
@@ -177,8 +194,10 @@ export function createPicker(host: PickerHost): Picker {
       else if (key.name === "up" || key.name === "down") move(p, key.name === "up" ? -STEP : STEP)
       else if (ch === "-") stretch(p, -STEP)
       else if (ch === "=" || ch === "+") stretch(p, STEP)
+      else if (key.name === "tab") p.kind = KINDS[(KINDS.findIndex((k) => k.kind === p.kind) + 1) % KINDS.length].kind
+      else if (/^[1-3]$/.test(ch)) p.kind = KINDS[Number(ch) - 1].kind
       return true
     },
-    hints: (): [string, string][] => [["←→", "day"], ["↑↓", "earlier, later"], ["- =", "shorter, longer"], ["⏎", "plan it"], ["esc", "close"]],
+    hints: (): [string, string][] => [["←→", "day"], ["↑↓", "earlier, later"], ["- =", "shorter, longer"], ["1-3", "lever, habit, life"], ["⏎", "plan it"], ["esc", "close"]],
   }
 }

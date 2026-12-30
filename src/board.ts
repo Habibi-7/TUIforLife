@@ -7,6 +7,7 @@ import { createPicker, type Pick, type Picker } from "./board-plan.ts"
 import { boxOf, drawLine, type Line, lineOf, seg, type Seg, type TextBox, textLines, typeIn } from "./board-text.ts"
 import { type CalEvent, hm, type Kind, nameOf, type Row, toMin, type Wall, zoned } from "./model.ts"
 import { hintsFor } from "./keys.ts"
+import { createNames } from "./names.ts"
 import type { Host, Hours, Part, PartMenu, Thing } from "./part.ts"
 import { loadCache } from "./sources.ts"
 import { dirStamp, everyBlock, loadPlan } from "./store.ts"
@@ -111,6 +112,7 @@ interface Held {
 }
 
 export function createBoard(host: Host): Board {
+  const names = createNames()
   let view: View = { key: "", tasks: noTasks(), error: "", projects: [], cards: COLUMNS.map((): Task[] => []), older: 0 }
   let planned = { key: "", by: new Map<number, Planned[]>() }
   /** The picked column and card (0 is none), and its place in the column for when the card goes away. */
@@ -300,24 +302,25 @@ export function createBoard(host: Host): Board {
   function plan(n: number): void {
     const t = taskOfNumber(n)
     if (!t) return
-    const kind: Kind = /^habits?$/i.test(t.project ?? "") ? "habit" : t.star ? "lever" : "open"
-    picker.open(n, t.title, kind, lastLength(n, t.title))
+    const last = lastBlock(n, t.title)
+    const guess: Kind = /^habits?$/i.test(t.project ?? "") ? "habit" : t.star ? "lever" : "open"
+    picker.open(n, t.title, last && last.kind !== "buffer" ? last.kind : guess, last ? toMin(last.end) - toMin(last.start) : 30)
   }
-  /** How long a task's last block is, found by its number, else by its name; half an hour when it never had one. */
-  function lastLength(n: number, title: string): number {
+  /** A task's last block, found by its number, else by its name: how long it was and what kind is where planning starts. */
+  function lastBlock(n: number, title: string): Row | null {
     const today = host.clock().ymd
     const all = everyBlock(host.dataDir, today, today, events())
     const own = all.filter((b) => b.row.card === n)
     const from = own.length ? own : all.filter((b) => nameOf(b.row.title) === nameOf(title))
     let last = ""
-    let minutes = 30
+    let row: Row | null = null
     for (const b of from) {
       const at = `${b.day} ${b.row.start}`
       if (at <= last) continue
       last = at
-      minutes = toMin(b.row.end) - toMin(b.row.start)
+      row = b.row
     }
-    return minutes
+    return row
   }
   /** The calendar's events as last saved, read once per change of the files. */
   let calendar = { key: "", events: [] as CalEvent[] }
@@ -449,16 +452,12 @@ export function createBoard(host: Host): Board {
     const now = host.clock()
     const out: Line[] = []
     const done = t.column === "done"
-    const number = `${t.n}`
-    const room = Math.max(4, w - number.length - 1)
+    const room = Math.max(4, w)
     const title = (t.star ? "★ " : "") + t.title
     const rows = textLines(title, 0, room, done ? S.secondary : S.title, "", 0, null)
     if (rows.length > 2) rows[1].segs[0].s = truncate(title.slice(rows[1].from), room)
     rows.slice(0, 2).forEach((l, i) => {
-      if (!i) {
-        l.segs.push(seg(w - number.length, number, S.faint))
-        if (t.star) l.segs.push(seg(0, "★", { fg: RED }))
-      }
+      if (!i && t.star) l.segs.push(seg(0, "★", { fg: RED }))
       out.push(l)
     })
     /** One line with something at each end; the left one gives way. */
@@ -605,7 +604,7 @@ export function createBoard(host: Host): Board {
     if (p.folded) {
       text(frame, p.x + 2, p.top - 2, count, lit ? S.score : S.faint, clip)
       text(frame, p.x, p.top - 1, "─".repeat(p.w), rule, clip)
-      COLUMN_NAMES[COLUMNS[p.col]].toUpperCase().split("").forEach((c, i) => text(frame, p.x + 2, p.top + i, c, lit ? S.score : S.lane, clip))
+      names.draw(frame, { x: p.x, y: p.top, columns: p.w, rows: p.rows }, COLUMN_NAMES[COLUMNS[p.col]].toUpperCase(), lit ? LAV : TXT.faint)
       for (let y = p.top - 2; y < p.top + p.rows; y++) spots.push({ x: p.x, y, columns: p.w, act: "open", arg: p.col })
       return
     }
@@ -934,17 +933,15 @@ export function createBoard(host: Host): Board {
     const today = host.clock().ymd
     const rows = Math.max(0, r.rows - 1)
     const fits = tasks.length > rows ? Math.max(0, rows - 1) : tasks.length
-    const wide = tasks.reduce((n, t) => Math.max(n, `${t.n}`.length), 2)
     tasks.slice(0, fits).forEach((t, i) => {
       const y = r.y + 1 + i
       const due = t.due ? dueWord(t.due, today) : ""
-      text(frame, r.x, y, `${t.n}`.padStart(wide), S.faint, r)
-      if (t.star) text(frame, r.x + wide + 1, y, "★", { fg: RED }, r)
-      text(frame, r.x + wide + 3, y, truncate(t.title, Math.max(0, r.columns - wide - 4 - due.length)), S.primary, r)
+      if (t.star) text(frame, r.x, y, "★", { fg: RED }, r)
+      text(frame, r.x + 2, y, truncate(t.title, Math.max(0, r.columns - 3 - due.length)), S.primary, r)
       if (due) text(frame, r.x + r.columns - due.length, y, due, t.due !== undefined && t.due < today ? S.red : t.due === today ? S.warn : S.secondary, r)
     })
-    if (fits < tasks.length && rows > 0) text(frame, r.x + wide + 3, r.y + 1 + fits, `${tasks.length - fits} more`, S.faint, r)
-    if (!tasks.length) text(frame, r.x + wide + 3, r.y + 1, "nothing", S.faint, r)
+    if (fits < tasks.length && rows > 0) text(frame, r.x + 2, r.y + 1 + fits, `${tasks.length - fits} more`, S.faint, r)
+    if (!tasks.length) text(frame, r.x + 2, r.y + 1, "nothing", S.faint, r)
     return 1 + Math.max(1, fits + (fits < tasks.length ? 1 : 0))
   }
 
@@ -986,12 +983,12 @@ export function createBoard(host: Host): Board {
       const out: Thing[] = []
       const n = card.shown()
       const t = n ? taskOfNumber(n) : null
-      if (t) out.push({ x: panel.x, y: panel.y, columns: panel.columns, rows: panel.rows, kind: "task", ref: `${t.n}`, text: `#${t.n} ${t.title}` })
+      if (t) out.push({ x: panel.x, y: panel.y, columns: panel.columns, rows: panel.rows, kind: "task", ref: `${t.n}`, text: t.title })
       for (const s of shown) {
         const x = taskOfNumber(s.n)
         // What the open card covers can't be pointed at.
         if (!x || (t && s.x >= panel.x)) continue
-        out.push({ x: s.x, y: s.y, columns: t ? Math.min(s.columns, panel.x - s.x) : s.columns, rows: s.rows, kind: "task", ref: `${x.n}`, text: `#${x.n} ${x.title}` })
+        out.push({ x: s.x, y: s.y, columns: t ? Math.min(s.columns, panel.x - s.x) : s.columns, rows: s.rows, kind: "task", ref: `${x.n}`, text: x.title })
       }
       return out
     },

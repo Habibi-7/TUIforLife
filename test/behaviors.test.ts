@@ -454,11 +454,11 @@ test("Return and a double-click open a block's task, and Esc comes back; with no
   app.press("up")
   app.press("enter")
   assert.equal(usman.state.page, "tasks")
-  assert.ok(app.find("#13"), "the task of 12:45 Usman project")
+  assert.ok(app.find("Write a comment"), "the task of 12:45 Usman project")
   app.press("escape")
   assert.equal(usman.state.page, "plan")
   app.press("v")
-  assert.ok(!app.find("#13 "), "the card isn't still open on the board")
+  assert.ok(!app.find("Write a comment"), "the card isn't still open on the board")
   // Opened from the board itself, Esc stays on the board.
   app.press("enter")
   app.press("escape")

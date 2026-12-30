@@ -73,6 +73,6 @@ export const HELP: [string, string][] = [
   ["g G V T", "the curve's scale; the curve, big; flat list; tasks beside the plan"],
   ["s", "show or hide the keys at the bottom"],
   ["mouse", "point, click a habit or day, wheel on hours or curve"],
-  ["r  ?  q", "refresh; this list; quit"],
+  ["r  ?  q", "sync everything; this list; quit"],
   ["✓ ≈ ✗ –", "done, assumed done, not done, skipped"],
 ]

@@ -24,7 +24,7 @@ export interface StackData {
   day: string
   /** The block itself. */
   row: Row
-  /** Its place among the day's blocks (-1: the night before them), and how many there are. */
+  /** Its place among the day's blocks and what was recorded between them (-1: the night before), and how many there are. */
   at: number
   of: number
   /** The time kept around it: the block it sits in, or buffers right before and after. Its own times when there's none. */
@@ -34,7 +34,7 @@ export interface StackData {
   blockedTitle: string
   /** Its task, when it's linked to one: the steps are what goes on top. */
   task: Task | null
-  /** A night's own hours, which began the evening before; "" for a block. */
+  /** The words for something recorded, not planned: a night's own hours, or a stretch without an event; "" for a block. */
   night: string
   /** What else is planned at the same time. */
   beside: Beside[]
@@ -282,7 +282,7 @@ export function createStack(host: StackHost): Stack {
       under,
       floor,
       more: hidden > 0 ? `+${hidden} more step${hidden === 1 ? "" : "s"}` : "",
-      kind: d.night ? "habit" : d.row.kind,
+      kind: d.at < 0 ? "habit" : d.row.kind,
       turn: turned,
       tilt: tilted,
       lift: lift + 0.25 * lifted(5, "event", frame),
@@ -307,7 +307,7 @@ export function createStack(host: StackHost): Stack {
     } else {
       const i = firstStrip + Number(id)
       const s = steps()[i]
-      if (s && d.task) found.push({ x: place.x, y: place.y, columns: place.columns, rows: place.rows, kind: "task", ref: String(d.task.n), text: `Step ${i + 1} of task ${d.task.n} (${d.task.title}), ${s.done ? "done" : "open"}: ${s.text}` })
+      if (s && d.task) found.push({ x: place.x, y: place.y, columns: place.columns, rows: place.rows, kind: "task", ref: String(d.task.n), text: `Step ${i + 1} of ${d.task.title}, ${s.done ? "done" : "open"}: ${s.text}` })
     }
   }
   /** The same layers as plain lines, where there's no room to float them. */

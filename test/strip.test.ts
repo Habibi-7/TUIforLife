@@ -1,6 +1,6 @@
 // The tube beside the hours, and the cards 1-9 slide out of it. Run: npm test
 import assert from "node:assert/strict"
-import { cpSync, mkdtempSync } from "node:fs"
+import { cpSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -174,4 +174,49 @@ test("clicking a card opens it, and once more looks into it", () => {
   assert.equal(usman.state.layers, false)
   click()
   assert.equal(usman.state.layers, true)
+})
+
+test("Tab opens what was recorded even with nothing planned, and the arrows go through it", () => {
+  const { app, usman, rest, dir } = setup()
+  const song = (id: string, a: string, b: string) => traceOf({ id, layer: "music", start: `2026-12-07T${a}:00Z`, end: `2026-12-07T${b}:00Z`, title: id, detail: "Nobody" })
+  writeFileSync(join(dir, "plan-2026-12-07.json"), JSON.stringify({ date: "2026-12-07", rows: [] }))
+  addTraces(dir, [song("Early Song", "15:00", "15:04"), song("Later Song", "21:00", "21:04")])
+  app.press("left")
+  app.press("left")
+  assert.equal(usman.state.day, "2026-12-07")
+  app.press("tab")
+  rest()
+  assert.ok(usman.state.layers)
+  const has = (s: string) => assert.ok(app.find(s), `${s}\n${app.screen().join("\n")}`)
+  has("nothing planned")
+  has("Early Song")
+  app.press("down")
+  rest()
+  has("16:00-16:04")
+  // Nothing here is a block: what changes one says so.
+  app.press("d")
+  has("Nothing was planned here")
+  app.press("tab")
+  rest()
+  assert.ok(!usman.state.layers)
+})
+
+test("Tab looks into the card that's out of the tube, not the selected block", () => {
+  const { app, usman, rest, dir } = setup()
+  addTraces(dir, [traceOf({ id: "late", layer: "music", start: `${DAY}T21:30:00Z`, end: `${DAY}T21:34:00Z`, title: "Late Song", detail: "Nobody" })])
+  app.press("up")
+  rest()
+  const n = must(/press (\d)/.exec(must(usman.state.spots.find((s) => s.tip.includes("Late Song")), "its card").tip), "its number")[1]
+  app.press(n as "1")
+  rest()
+  app.press("tab")
+  rest()
+  assert.ok(app.find("16:30-16:34   nothing planned"))
+  // The next block after it, and back.
+  app.press("down")
+  rest()
+  assert.equal(app.find("nothing planned"), null)
+  app.press("up")
+  rest()
+  assert.ok(app.find("16:30-16:34   nothing planned"))
 })

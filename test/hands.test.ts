@@ -299,3 +299,34 @@ test("a new calendar block goes to the lane that name had before", () => {
   syncPlanFile(d, "2026-12-10", [next], undefined, true)
   assert.equal(must(readPlan(d, "2026-12-10"), "the new day").rows[0].kind, "habit")
 })
+
+test("r asks every connector too, once at a time, and says when one fails", async () => {
+  const d = mkdtempSync(join(tmpdir(), "usman-hands-"))
+  cpSync(join(import.meta.dirname, "..", "examples", "data"), d, { recursive: true })
+  const asked: string[] = []
+  let answer: (problem: string) => void = () => {}
+  const syncAll = (ymd: string) => {
+    asked.push(ymd)
+    return new Promise<string>((r) => (answer = r))
+  }
+  const usman = createUsman({ dataDir: d, clock: makeClock(`${DAY}T13:30`), config: TEST_CONFIG, fetchEvents: async () => fetched(), syncAll, open: async () => {} })
+  const app = createTestApp({ columns: 140, rows: 45, view: usman.view, keys: usman.keys })
+  const settle = () => new Promise<void>((r) => setTimeout(r, 5))
+  app.press("r")
+  app.press("r")
+  await settle()
+  app.resize(140, 45)
+  assert.deepEqual(asked, [DAY], "a second r waits for the first")
+  assert.ok(app.find("Refreshing…"))
+  answer("")
+  await settle()
+  app.resize(140, 45)
+  assert.ok(app.find("Synced"))
+  app.press("left")
+  app.press("r")
+  answer("Garmin: no answer")
+  await settle()
+  app.resize(140, 45)
+  assert.deepEqual(asked, [DAY, "2026-12-08"], "the day on the screen")
+  assert.ok(app.find("Garmin: no answer"))
+})

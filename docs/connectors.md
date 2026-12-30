@@ -17,7 +17,7 @@ pbpaste | usman connect garmin --key -
 usman sync-layers --days 28
 ```
 
-From then on the open dashboard brings in today and yesterday by itself, every 15 minutes. When the key runs out, make a new one and connect again.
+From then on the open dashboard brings in today and yesterday by itself, when it opens and every 15 minutes; `r` does it now. When the key runs out, make a new one and connect again.
 
 - **Sleep:** Garmin gives how long each stage was, not when, so the night's card has totals and no stage chart.
 - **Routes:** not in what Garmin answers. Import the activity's TCX file for its shape; that card is then shown instead.
@@ -88,7 +88,7 @@ pbpaste | usman connect lastfm YOUR_NAME --key -
 usman sync-layers
 ```
 
-While the dashboard is open it does this by itself every 15 minutes. `usman sync-layers yesterday` or a date brings in another day. Turn it off and delete the key: `usman connect lastfm off`.
+While the dashboard is open it does this by itself every 15 minutes, and when you press `r`. `usman sync-layers yesterday` or a date brings in another day. Turn it off and delete the key: `usman connect lastfm off`.
 
 Last.fm doesn't say how long a song ran. usman ends it when the next one starts, or after three and a half minutes.
 
@@ -123,7 +123,35 @@ On Linux, photos need ImageMagick or ffmpeg.
 
 ## AI
 
-On by default when the `claude` program is installed. `usman connect ai off` turns it off. `usman config set ai.bin PATH` uses another program, and `usman config set ai.model NAME` another model.
+Asking (`i` in the dashboard) works in one of two ways.
+
+**With Claude Code**, on by default when the `claude` program is installed and signed in. `usman config set ai.bin PATH` uses another program, and `usman config set ai.model NAME` another model.
+
+**With a key**, from the service you like:
+
+```sh
+usman connect ai openai --key -
+```
+
+Paste the key, press `Enter`, then `Control+D`. usman asks one tiny question to try it, and keeps the key only if that works. Then open the dashboard again.
+
+| Service | Make a key | Model unless you name one |
+|---|---|---|
+| `anthropic` | [platform.claude.com](https://platform.claude.com/settings/keys) | `claude-haiku-5-5` |
+| `openai` | [platform.openai.com](https://platform.openai.com/api-keys) | `gpt-6-luna` |
+| `gemini` | [aistudio.google.com](https://aistudio.google.com/apikey) | `gemini-helium` |
+| `openrouter` | [openrouter.ai](https://openrouter.ai/keys) | none: add `--model NAME` |
+
+Any other service that answers like OpenAI's chat completions works by its address, and so does a model on your own computer, which needs no key:
+
+```sh
+usman connect ai https://llm.example.com/v1 --model NAME --key -
+usman connect ai http://localhost:11434/v1 --model NAME
+```
+
+`usman connect ai openai --model NAME` changes the model and keeps the key. The service charges your key for each question.
+
+`usman connect ai claude` deletes the key and goes back to Claude Code. `usman connect ai off` turns asking off.
 
 ## What is saved where
 
@@ -134,9 +162,9 @@ Everything is in the data folder (`usman doctor` prints it), readable only by yo
 | `traces-YYYY-MM-DD.json` | What the connectors recorded that day |
 | `photos/` | usman's copy of each photo and a small preview |
 | `connectors.json` | When each connector last ran |
-| `connections.json` | The Garmin key and the Google sign-in |
+| `connections.json` | The Garmin key, the Google sign-in and the AI key |
 | `config.json` | Your settings, and the Last.fm key |
 
 - **Places are not saved.** A route is kept as a bare shape, without coordinates. The place is taken out of usman's copy of a photo.
-- **The keys are secrets:** Last.fm's, Garmin's and the Google sign-in. usman never prints one or puts one in an error.
-- **What leaves this computer:** requests to Last.fm (your user name, key and the day), Garmin and Google (your key or sign-in, and the days). Imports, photos and now playing send nothing.
+- **The keys are secrets:** Last.fm's, Garmin's, the AI service's and the Google sign-in. usman never prints one or puts one in an error.
+- **What leaves this computer:** requests to Last.fm (your user name, key and the day), Garmin and Google (your key or sign-in, and the days). Asking sends your question with the days around it to Claude, or to the service you gave a key for. Imports, photos and now playing send nothing.

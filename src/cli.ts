@@ -11,7 +11,7 @@ import { compound, curveNote, gameStart } from "./compound.ts"
 import { addDays, blockKey, type Cal, cardUrl, dayProgress, habitStats, hm, longDate, nameOf, nowPosition, type Kind, signalStatus, type Row, rowOf, type Streaks, toMin, type Wall } from "./model.ts"
 import { type AwDay, cleanTitle, labelOf } from "./aw.ts"
 import { type Args, changeOf, type Command, day, flag, has, type Io, parse, UsageError } from "./args.ts"
-import { CONNECT_COMMANDS } from "./cli-connect.ts"
+import { aiState, CONNECT_COMMANDS } from "./cli-connect.ts"
 import { TASK_COMMANDS } from "./cli-tasks.ts"
 import { COLUMNS } from "./tasks.ts"
 import { describe, readLog } from "./log.ts"
@@ -453,8 +453,7 @@ const COMMANDS: Record<string, Command> = {
         if (keys.google) add("Google Health", can("curl") && keys.google.refresh !== "", !keys.google.refresh ? "not signed in: usman connect google login" : can("curl") ? "connected (usman sync-layers brings in a day)" : "needs curl, which wasn't found")
         if (c.playing) add("now playing", can("/usr/bin/osascript"), can("/usr/bin/osascript") ? "on, while the dashboard is open" : "only works on a Mac: usman connect playing off")
         // Optional, so a missing program is a note and not a failure.
-        const claude = c.ai.bin ?? "claude"
-        add("AI", true, !c.ai.on ? "off (optional): usman connect ai on" : can(claude) ? `asks through ${claude}` : `${claude} not found (optional): install it, or usman config set ai.bin PATH`)
+        add("AI", true, (c.ai.on ? "" : "off (optional): ") + aiState(c, keys.ai, can).note)
       }
       // Every data file has to load: the dashboard leaves out one that doesn't.
       const broken: string[] = []
@@ -878,7 +877,7 @@ const COMMANDS: Record<string, Command> = {
           units: "km (default) or mi, for workouts imported from now on",
           lastfm: { user: "Last.fm user name", key: "API key (a secret; shown hidden). Set both with usman connect lastfm" },
           playing: "true to note the songs this Mac plays (YouTube in a browser, Spotify, Music) while the dashboard is open (usman connect playing on)",
-          ai: { on: "true/false, default true", bin: "the program that answers, default claude", model: "the model it's told to use, optional" },
+          ai: { on: "true/false, default true", bin: "the program that answers when no key is set, default claude", model: "the model that program is told to use, optional. A key has its own: usman connect ai SERVICE --model NAME" },
         },
         plan: {
           file: "<data folder>/plan-YYYY-MM-DD.json",

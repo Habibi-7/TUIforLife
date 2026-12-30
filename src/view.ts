@@ -26,6 +26,7 @@ import {
   type Plan,
   shortDate,
   signalStatus,
+  withoutCard,
   type Row,
   type Streaks,
   toMin,
@@ -72,8 +73,12 @@ interface Deps {
   fetchEvents: (ymd: string) => Promise<Fetched>
   /** The model behind asking (Ctrl+K). Left out, asking says how to set one up. */
   think?: Think | null
+  /** Where asking sends the questions, when it isn't the claude command. */
+  asks?: string
   /** ActivityWatch's window and AFK events around a day, read-only. Left out, there are no guesses. */
   fetchAw?: (ymd: string) => Promise<AwDay>
+  /** Brings in what the connectors recorded, for r; answers with what went wrong, or "". Left out, there are none. */
+  syncAll?: (ymd: string) => Promise<string>
   open: (url: string) => Promise<void>
   /** Asks for picture files in a window. Left out, photos are only dropped on the dashboard. */
   pickPictures?: () => Promise<string[]>
@@ -94,6 +99,18 @@ export type Fetch = { state: "idle" } | { state: "loading" } | { state: "ok"; at
 type Selection = { mode: "follow" } | { mode: "pinned"; index: number } | { mode: "night" }
 /** A one-line message in the footer, shown until it expires. */
 type Flash = { text: string; until: number } | null
+/** A stretch of the day without an event, in minutes, and the cards of what was recorded in it. */
+interface Free {
+  key: string
+  cards: Card[]
+  from: number
+  to: number
+}
+/** A place the open layers go through: a block, by its index, or a stretch without one (-1). */
+interface Stop {
+  row: Row
+  i: number
+}
 
 /**
  * A drag on the day: a block picked up (move), its last row pulled (end), or an empty stretch
@@ -291,6 +308,8 @@ export function createUsman(deps: Deps) {
     /** Where the night's sleep was drawn. */
     nightAt: NOWHERE as Rect,
     flash: null as Flash,
+    /** r asked the connectors and they haven't all answered. */
+    syncing: false,
     /** The files as last read, and what they were read for, so outside edits (the CLI, an agent) show up. */
     data: null as null | { key: string; plan: Plan; planError: string | null; actual: Actual[]; written: Actual[]; actualError: string | null; streaks: Streaks; streaksError: string | null },
     /** Bumped when new calendar events arrive, so the plan built from them is rebuilt. */
@@ -417,11 +436,11 @@ export function createUsman(deps: Deps) {
     }
   }
 
-  function fetchDay(ymd: string) {
+  async function fetchDay(ymd: string): Promise<void> {
     if (!sources.length) return
     if (st.fetches.get(ymd)?.state === "loading") return
     st.fetches.set(ymd, { state: "loading" })
-    deps
+    await deps
       .fetchEvents(ymd)
       .then((got) => {
         takeEvents(ymd, got)
@@ -431,12 +450,31 @@ export function createUsman(deps: Deps) {
       .catch((err: Error) => st.fetches.set(ymd, { state: "failed", message: err.message }))
       .finally(() => st.redraw())
   }
-  function refresh() {
+  function refresh(): Promise<void> {
     st.data = null
     st.flash = null
     st.lastPoll = Date.now()
-    fetchDay(st.day)
     fetchActivity(st.day)
+    return fetchDay(st.day)
+  }
+  /** r: the calendars and ActivityWatch again, and every connector. */
+  async function syncAll(): Promise<void> {
+    const ymd = st.day
+    const calendars = refresh()
+    if (!deps.syncAll || st.syncing) return
+    st.syncing = true
+    try {
+      const problem = await deps.syncAll(ymd)
+      await calendars
+      // A calendar that failed says so itself, and stays.
+      if (problem) say(`Couldn't sync everything: ${problem}`)
+      else if (st.fetches.get(ymd)?.state !== "failed") say("Synced")
+    } catch (err) {
+      say(`Couldn't sync everything: ${(err as Error).message}`)
+    }
+    st.syncing = false
+    st.data = null
+    st.redraw()
   }
   /** ActivityWatch for a day up to today; quietly nothing if it isn't running. */
   function fetchActivity(ymd: string) {
@@ -470,7 +508,7 @@ export function createUsman(deps: Deps) {
     st.day = ymd
     st.selection = { mode: "follow" }
     st.flash = null
-    if ((st.fetches.get(ymd)?.state ?? "idle") === "idle") fetchDay(ymd)
+    if ((st.fetches.get(ymd)?.state ?? "idle") === "idle") void fetchDay(ymd)
     if (!st.aw.has(ymd)) fetchActivity(ymd)
   }
 
@@ -1060,6 +1098,7 @@ export function createUsman(deps: Deps) {
       else say("Nothing is selected. Press n to add something.")
       return
     }
+    if (unplanned()) return say("Nothing was planned here. n adds a block.")
     const night = st.selection.mode === "night" ? nightNow() : null
     if (night) {
       st.menu = { title: night.title, items: [{ key: "tab", label: "Look into it", run: () => openLayers() }], at: 0, x, y, rect: NOWHERE }
@@ -1618,15 +1657,13 @@ export function createUsman(deps: Deps) {
       if (bg) text(frame, r.x, y, " ".repeat(r.columns), { bg })
       if (isSel) text(frame, r.x, y, "▌", { fg: selMark, bg })
       text(frame, r.x + 1, y, `${row.start}-${row.end}`, { fg: isPast && !isSel ? TXT.faint : isSel ? TXT.primary : TXT.secondary, bg, bold: isSel })
-      const card = row.card ? `#${row.card}` : ""
       // The same sign as beside the hours; the title takes its color.
       const m = markOf(verdicts[l.i])
       if (m) text(frame, r.x + 13, y, m.sign, { fg: m.fg, bg, bold: true })
       const base = rowStyle(row, isPast, bg, isCur)
       const style = m ? { fg: m.fg, bg } : isSel && isPast ? { fg: TXT.secondary, bg } : base
-      text(frame, r.x + 16, y, truncate(row.title, r.columns - 16 - 14), style)
-      if (row.kind === "lever" && row.lever) text(frame, r.x + r.columns - 12, y, truncate(row.lever, 6), { fg: isPast ? TXT.faint : LEVER, bg })
-      if (card) text(frame, r.x + r.columns - card.length, y, card, { fg: TXT.faint, bg })
+      text(frame, r.x + 16, y, truncate(row.title, r.columns - 16 - 9), style)
+      if (row.kind === "lever" && row.lever) text(frame, r.x + r.columns - 7, y, truncate(row.lever, 6), { fg: isPast ? TXT.faint : LEVER, bg })
     }
   }
 
@@ -1657,33 +1694,84 @@ export function createUsman(deps: Deps) {
     const from = toMin(own.row.start)
     return cardsOf(LAYERS.flatMap((l) => mine.filter((t) => t.layer === l)), { day: st.day, from, to: Math.max(from + 1, toMin(own.row.end)) })
   }
-  /** What was recorded with nothing planned: a wallet each, standing at its time. */
-  function looseNow(scale: number, top: number): Wallet[] {
+  /** The stretches where something was recorded with nothing planned, earliest first, and their cards. */
+  function freeNow(): Free[] {
     const night = nightNow()
     const rows = plan().rows.concat(night ? [nightRow(night)] : [])
     const mine = tracesOn(st.day).filter((t) => !night || t.id !== night.id)
-    return looseOn(mine, busyOf(rows), st.day).map((s): Wallet => {
+    return looseOn(mine, busyOf(rows), st.day).map((s): Free => {
       const cards = cardsOf(LAYERS.flatMap((l) => s.traces.filter((t) => t.layer === l)), { day: st.day, from: s.from, to: s.to })
-      return { key: `${st.day} free ${s.from}-${s.to}`, cards, first: rowAt(scale, s.from) - top, day: st.day, from: s.from }
+      return { key: `${st.day} free ${s.from}-${s.to}`, cards, from: s.from, to: s.to }
     })
   }
   /** Every wallet in the tube, from the top down: the selected block's, and the ones without an event in view. */
   function walletsNow(scale: number, top: number, shown: number): Wallet[] {
     const own = chosen()
     const cards = cardsNow()
-    const out = looseNow(scale, top).filter((w) => w.first >= 0 && w.first < shown)
+    const out = freeNow().map((f): Wallet => ({ key: f.key, cards: f.cards, first: rowAt(scale, f.from) - top, day: st.day, from: f.from })).filter((w) => w.first >= 0 && w.first < shown)
     if (own && cards.length) {
       const first = own.night ? st.nightAt.y - (st.grid?.y ?? 0) : rowAt(scale, toMin(own.row.start)) - top
       out.push({ key: own.key, cards, first, day: st.day, from: own.night ? 0 : toMin(own.row.start) })
     }
     return out.sort((x, y) => x.first - y.first || x.from - y.from)
   }
-  /** Looks into a stretch without an event: its own time, not all of what's in it (heart rate runs all day). */
-  function lookFree(w: Wallet, card: Card): void {
-    const m = /(\d+)-(\d+)$/.exec(w.key)
-    if (!m) return lookAt(card.traces[0])
-    const from = Math.min(1438, Number(m[1]))
-    st.look = checkRow({ start: hm(from), end: hm(Math.max(from + 1, Math.min(1439, Number(m[2])))), title: card.title, kind: "open" })
+  /** A stretch without an event as a block: its own time, not all of what's in it (heart rate runs all day). */
+  function freeRow(f: Free): Row {
+    const from = Math.min(1438, f.from)
+    return checkRow({ start: hm(from), end: hm(Math.max(from + 1, Math.min(1439, f.to))), title: f.cards[0].title, kind: "open" })
+  }
+  function lookFree(f: Free): void {
+    // The night has its own layers: it's let go of first.
+    if (st.selection.mode === "night") st.selection = { mode: "follow" }
+    st.look = freeRow(f)
+    openLayers()
+  }
+  /** Whether the open layers are of something recorded with nothing planned: there's no block to change. */
+  const unplanned = (): boolean => st.layers && st.look !== null && st.selection.mode !== "night"
+  /** Every place the layers go through with ↑↓, in the day's order: the blocks (`i` is which), and what was recorded between them (-1). */
+  function stopsNow(): Stop[] {
+    const out = plan().rows.map((row, i): Stop => ({ row, i }))
+    // Each goes before the first block that starts later, so the blocks keep their own order.
+    for (const f of freeNow()) {
+      const row = freeRow(f)
+      const before = out.findIndex((s) => toMin(s.row.start) > f.from)
+      out.splice(before < 0 ? out.length : before, 0, { row, i: -1 })
+    }
+    return out
+  }
+  /** Where the layers are in that order; -1 is the night. */
+  function stopNow(stops: Stop[]): number {
+    if (st.selection.mode === "night" && nightNow()) return -1
+    const look = st.look
+    if (look) {
+      const own = stops.findIndex((s) => s.i < 0 && s.row.start === look.start)
+      return own >= 0 ? own : Math.max(0, stops.filter((s) => s.row.start <= look.start).length - 1)
+    }
+    const rows = plan().rows
+    const at = rows.length ? selected(rows, posOf(rows, deps.clock())) : -1
+    return stops.findIndex((s) => s.i === at)
+  }
+  /**
+   * Tab on the day: the card that's out of the tube, or the selected block. With no block, or in a gap
+   * on the plan, it's what was recorded nearest to now.
+   */
+  function tabLayers(): void {
+    if (st.page !== "plan" || st.look) return openLayers()
+    const free = freeNow()
+    const out = outNow() ? free.find((f) => f.key === outs[front].key) : undefined
+    if (out) return lookFree(out)
+    if (st.selection.mode !== "follow") return openLayers()
+    const rows = plan().rows
+    const now = deps.clock()
+    const min = st.day === now.ymd ? now.min : 0
+    if (rows.length && (st.day !== now.ymd || posOf(rows, now).current >= 0)) return openLayers()
+    const away = (f: Free): number => Math.max(0, f.from - min, min - f.to)
+    const near = free.length ? free.reduce((a, b) => (away(b) <= away(a) ? b : a)) : null
+    // In a gap the next block is selected: only what was just recorded comes before it.
+    if (near && (!rows.length || away(near) <= 45)) return lookFree(near)
+    if (rows.length) return openLayers()
+    if (!nightNow()) return say("Nothing is planned or recorded to look into.")
+    st.selection = { mode: "night" }
     openLayers()
   }
   /** Two at most: the card being opened, and the one it takes the place of, closing. */
@@ -1722,8 +1810,11 @@ export function createUsman(deps: Deps) {
         if (card.layer === "photo") tubePhotos.push({ at: r, trace: card.traces[0] })
         spot(r, `${cardText(card)}\n${isOpen ? "Click to look into it." : `Click to open it${before + i < 9 ? `, or press ${before + i + 1}` : ""}.`}${card.layer === "photo" ? " Right-click to remove it." : ""}`, () => {
           if (!isOpen) openCard(wallet.key, card)
-          else if (wallet.key === key) lookAt(card.traces[0])
-          else lookFree(wallet, card)
+          else {
+            const free = freeNow().find((f) => f.key === wallet.key)
+            if (free) lookFree(free)
+            else lookAt(card.traces[0])
+          }
         })
       })
     })
@@ -1753,7 +1844,7 @@ export function createUsman(deps: Deps) {
 
   // ---------- photos on a block ----------
   /** The block a photo goes on: the selected one, on the day or in its layers. */
-  const photoBlock = (): Row | null => ((st.page === "plan" || st.layers) && st.selection.mode !== "night" ? focused() : null)
+  const photoBlock = (): Row | null => ((st.page === "plan" || st.layers) && st.selection.mode !== "night" && !unplanned() ? focused() : null)
   function putPhotos(paths: string[], day: string, row: Row | null): void {
     if (!row) return say("Select an event on the day first, then add the photo.")
     let last = ""
@@ -2260,8 +2351,7 @@ export function createUsman(deps: Deps) {
       x = text(frame, x + 2, r.y, said, { fg: m.fg }, clip)
     }
     const why = whyOf(row)
-    if (why) x = text(frame, x + 2, r.y, `“${why}”`, S.primary, clip)
-    if (row.card) text(frame, x + 2, r.y, cardUrl(row.card) ?? `card #${row.card}`, S.faint, clip)
+    if (why) text(frame, x + 2, r.y, `“${why}”`, S.primary, clip)
   }
 
   /** The key a footer hint stands for, or null when it names several. */
@@ -2289,7 +2379,7 @@ export function createUsman(deps: Deps) {
       d.actualError ? `What happened ignored: ${d.actualError}` : "",
       calendarFetch.state === "failed" ? `${calendarFetch.message}. Showing cached events.` : "",
     ].filter(Boolean)
-    const loading = calendarFetch.state === "loading"
+    const loading = calendarFetch.state === "loading" || st.syncing
     // What a key just did comes first; a problem that lasts is still there when it fades.
     const status: [string, StyleInput] | null = st.flash && st.flash.until > Date.now()
       ? [st.flash.text, S.primary]
@@ -2299,7 +2389,7 @@ export function createUsman(deps: Deps) {
           ? ["Refreshing…", S.faint]
           : null
     // The reminder keeps its place while a refresh runs or a fetch fails: the status takes what's left.
-    const reminder = p.reminder && !reminderInPanel ? p.reminder : ""
+    const reminder = p.reminder && !reminderInPanel ? withoutCard(p.reminder) : ""
     let sx = r.x + 1
     if (reminder) {
       const remW = status ? Math.min(reminder.length + 2, Math.floor(w / 2)) : w
@@ -2466,7 +2556,7 @@ export function createUsman(deps: Deps) {
     past,
     pointer: (): { x: number; y: number } | null => (st.form || st.help || st.find || st.menu || st.layers || ask_.isOpen() ? null : st.pointer),
     fetch: (ymd: string) => {
-      if ((st.fetches.get(ymd)?.state ?? "idle") === "idle") fetchDay(ymd)
+      if ((st.fetches.get(ymd)?.state ?? "idle") === "idle") void fetchDay(ymd)
     },
   })
   /** The layers come out of their block and go back into it: 0 shut, 1 open. */
@@ -2479,17 +2569,19 @@ export function createUsman(deps: Deps) {
       st.layers = false
     },
     step: (by: number) => {
-      const rows = plan().rows
-      const at = selected(rows, posOf(rows, deps.clock()))
+      const stops = stopsNow()
+      const at = stopNow(stops)
       const night = nightNow()
       if (night && at + by < 0) {
         st.selection = { mode: "night" }
         st.look = nightRow(night)
         return
       }
-      if (!rows.length) return
-      st.look = null
-      st.selection = { mode: "pinned", index: Math.max(0, Math.min(rows.length - 1, at + by)) }
+      if (!stops.length) return
+      const to = stops[Math.max(0, Math.min(stops.length - 1, at + by))]
+      if (to.i >= 0) st.selection = { mode: "pinned", index: to.i }
+      else if (st.selection.mode === "night") st.selection = { mode: "follow" }
+      st.look = to.i >= 0 ? null : to.row
     },
   })
   const ask_ = createAsk({
@@ -2505,7 +2597,7 @@ export function createUsman(deps: Deps) {
     undo: () => undo(),
     day: () => st.day,
     selected: () => {
-      const row = st.page === "plan" || st.layers ? focused() : null
+      const row = (st.page === "plan" || st.layers) && !unplanned() ? focused() : null
       return row ? blockKey(row) : ""
     },
     run: (argv: string[]) => {
@@ -2515,6 +2607,7 @@ export function createUsman(deps: Deps) {
       return { code, out: out.join("\n") }
     },
     think: deps.think ?? null,
+    asks: deps.asks,
   })
   /** The part the keys go to, or null when it's the plan. */
   const part = (): Part | null => (st.layers ? stack : st.page === "tasks" ? board : st.page === "week" ? week : null)
@@ -2653,9 +2746,11 @@ export function createUsman(deps: Deps) {
     }
     const at = p.rows.length ? selected(p.rows, posOf(p.rows, now)) : -1
     const night = st.selection.mode === "night" ? nightNow() : null
-    if (st.look && night) stack.show(layersOf(st.look, -1, p.rows.length, nightWords(night)))
-    else if (st.look) stack.show(layersOf(st.look, 0, 1))
-    else if (at >= 0) stack.show(layersOf(p.rows[at], at, p.rows.length))
+    const stops = stopsNow()
+    const stop = stopNow(stops)
+    if (st.look && night) stack.show(layersOf(st.look, -1, stops, nightWords(night)))
+    else if (st.look) stack.show(layersOf(st.look, stop, stops, `${st.look.start}-${st.look.end}   nothing planned`))
+    else if (at >= 0) stack.show(layersOf(p.rows[at], stop, stops))
     const from = sourceNow(body)
     if (from.columns) source = from
     dim(frame, body, 0.68 * Math.min(1, t * 1.6))
@@ -2685,7 +2780,10 @@ export function createUsman(deps: Deps) {
       st.look = null
       st.selection = { mode: "pinned", index: own }
     } else if (night && night.id === t.id) st.selection = { mode: "night" }
-    else st.look = nightRow(t)
+    else {
+      if (night && st.selection.mode === "night") st.selection = { mode: "follow" }
+      st.look = nightRow(t)
+    }
     openLayers()
   }
   /** The time kept around a block: a longer one it sits in, or the buffers that touch it. */
@@ -2697,20 +2795,20 @@ export function createUsman(deps: Deps) {
     const after = rows.find((x) => x.kind === "buffer" && x.start === row.end)
     return { start: before ? before.start : row.start, end: after ? after.end : row.end, title: (before ?? after)?.title ?? "" }
   }
-  function layersOf(row: Row, at: number, of: number, night = ""): StackData {
+  function layersOf(row: Row, at: number, stops: Stop[], night = ""): StackData {
     const traces = during(tracesOn(st.day), st.day, row)
     const kept = around(plan().rows, row)
     return {
       day: st.day,
       row,
       at,
-      of,
+      of: Math.max(1, stops.length),
       blockedStart: kept.start,
       blockedEnd: kept.end,
       blockedTitle: kept.title,
       task: row.card !== undefined ? (tasksNow().tasks.find((t) => t.n === row.card) ?? null) : null,
       night,
-      beside: plan().rows.map(besideOf).filter((b) => b.i !== at && toMin(b.row.start) < toMin(row.end) && toMin(b.row.end) > toMin(row.start)),
+      beside: stops.map((s, i) => besideOf(s.row, i)).filter((b) => stops[b.i].i >= 0 && b.i !== at && toMin(b.row.start) < toMin(row.end) && toMin(b.row.end) > toMin(row.start)),
       cards: LAYERS.flatMap((l) => traces.filter((t) => t.layer === l)),
     }
   }
@@ -2791,7 +2889,7 @@ export function createUsman(deps: Deps) {
     else list(frame, main, now, p)
     if (side.rows > 0) {
       if (st.panel === "tasks") board.drawSide(frame, side)
-      else panel(frame, side, now, W < 120, p.reminder)
+      else panel(frame, side, now, W < 120, p.reminder && withoutCard(p.reminder))
     }
   }
 
@@ -2871,7 +2969,7 @@ export function createUsman(deps: Deps) {
       }
       if (key.name === "tab" && st.page !== "tasks") {
         if (st.layers) st.layers = false
-        else openLayers()
+        else tabLayers()
         return true
       }
       const to = ch === "v" ? "tasks" : ch === "W" ? "week" : ""
@@ -2913,6 +3011,10 @@ export function createUsman(deps: Deps) {
       }
       // What the layers have no use for is about the block, as it is on the plan behind them.
       if (stack.keys(key, screen) || m || key.name === "left" || key.name === "right") return true
+      if (unplanned() && !key.ctrl && !/^[nur?q]$/.test(ch)) {
+        say("Nothing was planned here. n adds a block.")
+        return true
+      }
       return /^[GVTvWafg]$/.test(ch) ? false : planKeys(key)
     }
     if (st.page === "week" && m && (m.action === "move" || m.action === "drag")) {
@@ -3062,7 +3164,7 @@ export function createUsman(deps: Deps) {
     else if (key.name === "left") goto(addDays(st.day, -1))
     else if (key.name === "right") goto(addDays(st.day, 1))
     else if (ch === "t") goto(now.ymd)
-    else if (ch === "r") refresh()
+    else if (ch === "r") void syncAll()
     else if (ch === "S") toggleSignal()
     else if (ch === "c") {
       const row = focused()
@@ -3132,7 +3234,7 @@ export function createUsman(deps: Deps) {
       if (!row || !row.card) say("This block has no task.")
       else if (!openTask(row)) {
         const url = cardUrl(row.card)
-        if (!url) say(`There's no task ${row.card}.`)
+        if (!url) say("Its task isn't on the board.")
         else {
           say(`Opening ${url}`)
           deps.open(url).catch(() => {
@@ -3160,7 +3262,7 @@ export function createUsman(deps: Deps) {
       } catch {
         // A day that can't be read: its photos stay.
       }
-      refresh()
+      void refresh()
       void backfill()
     },
     /** Called every second: fetches again once the last fetch is POLL_MS old, and follows today past midnight. */
@@ -3170,7 +3272,7 @@ export function createUsman(deps: Deps) {
         if (st.day === st.today && !st.form && !st.drag && !st.menu) goto(today)
         st.today = today
       }
-      if (Date.now() - st.lastPoll >= POLL_MS) refresh()
+      if (Date.now() - st.lastPoll >= POLL_MS) void refresh()
     },
   }
 }

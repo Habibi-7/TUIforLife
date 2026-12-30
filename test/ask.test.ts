@@ -2,6 +2,8 @@
 // always a made-up one here. Run: npm test
 import assert from "node:assert/strict"
 import { cpSync, existsSync, mkdtempSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -19,6 +21,7 @@ import { eventRows, makeClock, type Row, rowOf } from "../src/model.ts"
 import type { Hours, Thing } from "../src/part.ts"
 import { filesNow, planOf, readActual, readPlan, syncPlan, writeActual, writePlan } from "../src/store.ts"
 import { answerIn, createThinker, thinkArgs } from "../src/think.ts"
+import { createWebThinker, requestOf, wordsIn } from "../src/think-web.ts"
 import { createUsman } from "../src/view.ts"
 
 const DAY = "2026-12-09"
@@ -426,9 +429,9 @@ test("the first time says where the screen goes, once", async () => {
 test("with no model the bar says how to turn it on", () => {
   const { app } = setup(null, 80, 24)
   app.press("i")
-  assert.ok(app.find("usman config set ai.on true"))
+  assert.ok(app.find("usman connect ai openai --key -"))
   app.press("escape")
-  assert.ok(!app.find("Install Claude Code"))
+  assert.ok(!app.find("With Claude Code"))
 })
 
 test("typing: words, paste, the middle of a line, and earlier prompts with ↑", async () => {
@@ -471,6 +474,54 @@ test("claude runs with no tools and none of the person's setup, and its words co
   assert.equal(answerIn('{"structured_output":{"say":"x"},"result":"y"}'), '{"say":"x"}')
   assert.throws(() => answerIn('{"is_error":true,"result":"Please run /login"}'), /Claude said: Please run \/login/)
   assert.equal(createThinker({ bin: "/nowhere/claude", model: undefined }), null)
+})
+
+// ---------- a key instead ----------
+test("a key: each service gets the question its way, and its words come back", () => {
+  const key = "made-up-ai-key"
+  const own = { service: "other", url: "http://localhost:11434/v1", model: "small", key: "" }
+  const an = { service: "anthropic", url: "https://api.anthropic.com/v1", model: "claude-haiku-5-5", key }
+  const a = requestOf(an, "hello")
+  assert.equal(a.url, "https://api.anthropic.com/v1/messages")
+  assert.ok(a.headers.includes(`x-api-key: ${key}`))
+  const sent = JSON.parse(must(a.body, "a body"))
+  assert.equal(sent.messages[0].content, "hello")
+  assert.equal(sent.output_config.format.type, "json_schema")
+  const o = requestOf(own, "hello")
+  assert.equal(o.url, "http://localhost:11434/v1/chat/completions")
+  assert.ok(!o.headers.some((h) => /^authorization/i.test(h)), "no key, no header")
+  assert.match(JSON.parse(must(o.body, "a body")).messages[0].content, /one JSON object/)
+  const said = (k: typeof an, status: number, json: unknown): string => wordsIn(k, { status, json, text: JSON.stringify(json) })
+  assert.equal(said(an, 200, { stop_reason: "end_turn", content: [{ type: "thinking", thinking: "" }, { type: "text", text: "{}" }] }), "{}")
+  assert.equal(said(own, 200, { choices: [{ finish_reason: "stop", message: { content: "{}" } }] }), "{}")
+  assert.throws(() => said(an, 200, { stop_reason: "refusal", content: [] }), /declined/)
+  assert.throws(() => said(an, 200, { stop_reason: "max_tokens", content: [{ type: "text", text: "{" }] }), /too long/)
+  assert.throws(() => said(own, 200, { choices: [] }), /empty answer/)
+  assert.throws(() => said(an, 404, {}), /can't use the model claude-haiku-5-5/)
+  assert.throws(() => said(an, 429, { error: { code: "insufficient_quota" } }), /no credit left/)
+  assert.throws(() => said(an, 401, { error: `bad key ${key}` }), (e: Error) => /didn't accept the key/.test(e.message) && !e.message.includes(key))
+})
+
+test("a key: a real question goes out through curl and comes back, or says it couldn't", async () => {
+  const heard: { auth: string; body: string }[] = []
+  const server = createServer((req, res) => {
+    let body = ""
+    req.on("data", (d) => (body += d))
+    req.on("end", () => {
+      heard.push({ auth: String(req.headers.authorization), body })
+      res.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: '{"say":"hi","ask":"","commands":[]}' } }] }))
+    })
+  })
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok))
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
+  const think = createWebThinker({ service: "other", url, model: "small", key: "made-up-ai-key" })
+  // Longer than an older curl takes in one line of its config, with everything that needs escaping.
+  const long = 'a "quoted" \\ line\n'.repeat(20000)
+  assert.deepEqual(readAnswer(await think(long)), { say: "hi", ask: "", commands: [] })
+  assert.equal(heard[0].auth, "Bearer made-up-ai-key")
+  assert.equal(JSON.parse(heard[0].body).messages[1].content, long)
+  await new Promise<void>((ok) => void server.close(() => ok()))
+  await assert.rejects(think("hello"), /Couldn't reach 127\.0\.0\.1/)
 })
 
 // ---------- usman move ----------

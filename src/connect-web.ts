@@ -29,16 +29,23 @@ const quoted = (s: string): string => `"${s.replace(/[\r\n]+/g, " ").replace(/\\
  * the process list; and no error repeats what was sent or answered.
  */
 export function ask(name: string, q: Ask, run: Runner): Answer {
-  const lines = [`url = ${quoted(q.url)}`]
-  for (const h of q.headers) lines.push(`header = ${quoted(h)}`)
+  const lines = curlHead(q)
   // Without --data it's a GET. An empty body still makes a POST.
   if (q.body !== null) lines.push(`data-raw = ${quoted(q.body)}`)
   let out: string
   try {
-    out = run("curl", ["-sS", "--max-time", "30", "--proto", "=https", "-A", "usman", "-w", "\\n%{http_code}", "-K", "-"], lines.join("\n") + "\n", 35000)
+    out = run("curl", curlArgs(q.url, 30), lines.join("\n") + "\n", 35000)
   } catch (err) {
     throw new Error(`${name}: ${isMissing(err) ? "needs curl, which wasn't found" : "couldn't reach the server"}`)
   }
+  return readCurl(out)
+}
+/** curl's arguments: its config, with the address and the key, comes on standard input. Plain http is only for this computer. */
+export const curlArgs = (url: string, seconds: number): string[] => ["-sS", "--max-time", String(seconds), "--proto", /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/i.test(url) ? "=http" : "=https", "-A", "usman", "-w", "\\n%{http_code}", "-K", "-"]
+/** The address and headers, as lines of curl's config. */
+export const curlHead = (q: Ask): string[] => [`url = ${quoted(q.url)}`].concat(q.headers.map((h) => `header = ${quoted(h)}`))
+/** What curl printed: the answer, then its status on the last line. */
+export function readCurl(out: string): Answer {
   const cut = out.lastIndexOf("\n")
   const status = Number(out.slice(cut + 1)) || 0
   const text = out.slice(0, Math.max(0, cut))
@@ -86,10 +93,20 @@ export interface GoogleKeys {
   token: string
   until: number
 }
+/** Asking with a key: the service, its address and model, and the key ("" for a model on this computer that wants none). */
+export interface AiKey {
+  /** A name in SERVICES (src/think-web.ts), or "other" for an address of their own. */
+  service: string
+  url: string
+  model: string
+  key: string
+}
 /** Every field is a secret: never printed, logged or put in an error. */
 export interface Keys {
   garmin: GarminKeys | null
   google: GoogleKeys | null
+  /** Null while asking goes through the claude command. */
+  ai: AiKey | null
 }
 export const keysPath = (dir: string): string => join(dir, "connections.json")
 
@@ -107,14 +124,23 @@ export function readKeys(dir: string): Keys {
   const o = objOf(raw.google)
   const garmin: GarminKeys | null = textOf(g.key) ? { key: textOf(g.key), token: textOf(g.token), until: numOf(g.until) } : null
   const google: GoogleKeys | null = textOf(o.id) ? { id: textOf(o.id), secret: textOf(o.secret), refresh: textOf(o.refresh), token: textOf(o.token), until: numOf(o.until) } : null
-  return { garmin, google }
+  const i = objOf(raw.ai)
+  const ai: AiKey | null = textOf(i.url) && textOf(i.model) ? { service: textOf(i.service), url: textOf(i.url), model: textOf(i.model), key: textOf(i.key) } : null
+  return { garmin, google, ai }
 }
 const writeKeys = (dir: string, k: Keys): void => writeSecure(keysPath(dir), JSON.stringify(k, null, 2) + "\n")
 export function saveGarmin(dir: string, garmin: GarminKeys | null): void {
-  const k: AllOf<Keys> = { garmin, google: readKeys(dir).google }
+  const was = readKeys(dir)
+  const k: AllOf<Keys> = { garmin, google: was.google, ai: was.ai }
   writeKeys(dir, k)
 }
 export function saveGoogle(dir: string, google: GoogleKeys | null): void {
-  const k: AllOf<Keys> = { garmin: readKeys(dir).garmin, google }
+  const was = readKeys(dir)
+  const k: AllOf<Keys> = { garmin: was.garmin, google, ai: was.ai }
+  writeKeys(dir, k)
+}
+export function saveAi(dir: string, ai: AiKey | null): void {
+  const was = readKeys(dir)
+  const k: AllOf<Keys> = { garmin: was.garmin, google: was.google, ai }
   writeKeys(dir, k)
 }

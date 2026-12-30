@@ -71,10 +71,11 @@ export USMAN_DATA=$(mktemp -d) && cp -R examples/data/* "$USMAN_DATA" && NOW=202
 - `src/squares.ts`: the levers' and habits' squares, as pictures where the terminal shows them.
 - `src/loose.ts`: what was recorded between the events, for the tube.
 - `src/traces.ts`, `src/strip.ts`: what was recorded on a day (`traces-*.json`), and the tube beside the hours with the selected block's.
-- `src/letters.ts`: letters drawn as strokes, for the words that run up the tube's cards.
+- `src/letters.ts`: letters drawn as strokes, for the words that run up the tube's cards and the board's folded columns.
+- `src/names.ts`: the folded columns' names, turned on their side as pictures, with letters under each other for terminals without them.
 - `src/cli-connect.ts`, `src/connect-*.ts`: the connectors that write traces: Garmin, Google Health, Apple Health, workout files, music, photos. `connect-web.ts` is the one way to ask a service (secrets go to `curl` on standard input) and keeps the keys; `connect-body.ts` makes the cards of a heart rate day, a night and a workout.
 - `src/ask.ts`, `src/ask-pick.ts`, `src/ask-bar.ts`, `src/ask-prompt.ts`: asking by pointing: the keys, picking things and times, the bar, and what the model is told.
-- `src/ask-allow.ts`, `src/think.ts`: the only commands an answer may run, and the call to `claude`, which gets no tools.
+- `src/ask-allow.ts`, `src/think.ts`, `src/think-web.ts`: the only commands an answer may run, the call to `claude`, which gets no tools, and the call to a service with the person's key instead.
 - `src/theme.ts`, `src/args.ts`: colors and shared drawing helpers; the CLI's argument parsing.
 - `src/compound.ts`: the compounding math and the curve's note.
 - `src/pixels.ts`: dot-matrix drawing and picture dithering.
